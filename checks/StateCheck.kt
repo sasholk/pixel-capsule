@@ -102,5 +102,13 @@ private fun checkActivities() {
     check(Activities.cycle(emptyList(), "music") == null)
     check(Activities.ordered(listOf(timer.copy(finished = true)), listOf(plug), true).first().finished)
     check(Activities.ordered(listOf(watch), emptyList(), false) == listOf(watch))
+    val done = timer.copy(finished = true)
+    val crowded = Activities.ordered(listOf(done), listOf(plug), true)
+    check(Activities.current(crowded, listOf(plug), true, "music") == plug)
+    check(Activities.current(crowded, listOf(plug), false, "music")?.kind == "music")
+    check(Activities.current(crowded, emptyList(), true, null) == done)
+    val outage = LiveItem("grid", "Відключення", "28 хв")
+    check(Activities.ordered(emptyList(), emptyList(), true, outage).map { it.kind } == listOf("music", "grid"))
+    check(Activities.ordered(emptyList(), listOf(outage), true, outage).map { it.kind } == listOf("grid", "music"))
     check(Activities.percent(3, 4) == "75%" && Activities.percent(1, 0) == "—")
 }

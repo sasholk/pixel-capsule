@@ -404,13 +404,135 @@ class CapsuleSmoke : Instrumentation() {
         if (shell("getprop ro.kernel.qemu") == "1") {
             try {
                 shell("cmd battery unplug -f")
-                expect("22-unplugged", null)
+                Clocks.startTimer(ctx, 1)
+                await("timer end") { item("timer").finished }
+                expect("22-finished-unplugged", null, "timer")
                 shell("cmd battery set -f ac 1")
-                expect("23-power", null, "power")
+                expect("23-power-over-finished-timer", null, "power")
+                expect("23-timer-returns", null, "timer")
             } finally {
                 shell("cmd battery reset -f")
+                Clocks.action(ctx, "timer", "reset")
             }
             expect("24-power-expired", null)
+        }
+        exerciseSources()
+    }
+
+    private fun await(what: String, ready: () -> Boolean) {
+        step = what
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (!ready()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out: $what" }
+            SystemClock.sleep(100)
+        }
+    }
+
+    private fun screen(name: String, title: String) {
+        await(name) { automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(title)?.isNotEmpty() == true }
+        SystemClock.sleep(500)
+        capture(name)
+    }
+
+    private fun press(label: String) = check(automation.rootInActiveWindow
+        .findAccessibilityNodeInfosByText(label).first { it.text?.toString() == label }
+        .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "No button $label" }
+
+    private fun holdPanel() {
+        var x = 0f
+        var y = 0f
+        runOnMainSync {
+            val panel = checkNotNull(activityPanel())
+            val loc = IntArray(2)
+            panel.getLocationOnScreen(loc)
+            x = loc[0] + panel.width / 2f - 48f * panel.resources.displayMetrics.density
+            y = loc[1] + panel.topBar / 2f
+        }
+        shell("input swipe $x $y $x $y 900")
+    }
+
+    private fun exerciseSources() {
+        val ctx = targetContext
+        val answers = java.util.concurrent.LinkedBlockingQueue<String>()
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, intent: android.content.Intent) {
+                answers.add(android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence("answer").toString())
+            }
+        }
+        val action = "${ctx.packageName}.REPLY_TEST"
+        ctx.registerReceiver(receiver, android.content.IntentFilter(action), android.content.Context.RECEIVER_NOT_EXPORTED)
+        try {
+            val target = android.app.PendingIntent.getBroadcast(ctx, 9,
+                android.content.Intent(action).setPackage(ctx.packageName), android.app.PendingIntent.FLAG_MUTABLE)
+            val reply = android.app.Notification.Action.Builder(null, "Reply", target)
+                .addRemoteInput(android.app.RemoteInput.Builder("answer").build()).build()
+            fun message(key: String, text: String) = Message(key, 1L,
+                LiveItem("message", "Тестовий чат", text, short = "TG", action = "Відповісти"), reply)
+            runOnMainSync { checkNotNull(SessionAccess.posted)(message("a", "Привіт! Це довге тестове повідомлення, яке має поміститися у два рядки картки й завершитися крапками")) }
+            expect("25-message", null, "message")
+            tapClock(toggle = false)
+            expect("26-message-open", true, "message")
+            runOnMainSync { checkNotNull(SessionAccess.posted)(message("b", "Інший чат")) }
+            SystemClock.sleep(5500)
+            runOnMainSync { check(activityPanel()?.contentDescription?.contains("Привіт") == true) { "Open chat was replaced" } }
+            tapClock(toggle = true)
+            screen("27-reply", "Надіслати")
+            // A message from another chat must not take over the reply that is being typed.
+            runOnMainSync { checkNotNull(SessionAccess.posted)(message("b", "Інший чат")) }
+            expect("27-reply-undisturbed", null)
+            val input = checkNotNull(automation.rootInActiveWindow.findFocus(
+                android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT))
+            input.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Так")
+            })
+            check(answers.isEmpty())
+            press("Надіслати")
+            check(answers.poll(5, java.util.concurrent.TimeUnit.SECONDS) == "Так") { "Reply was not delivered" }
+            expect("28-replied", null)
+        } finally { ctx.unregisterReceiver(receiver) }
+
+        // A cached schedule for a reserved domain. It is fresh, so nothing is requested.
+        val now = System.currentTimeMillis()
+        val kyiv = java.time.ZoneId.of("Europe/Kyiv")
+        val soon = java.time.Instant.ofEpochMilli(now + 30 * 60_000L).atZone(kyiv)
+        val slot = soon.hour * 2 + soon.minute / 30 + 1
+        val day = soon.toLocalDate().atStartOfDay(kyiv).toInstant()
+        try {
+            ctx.prefs.edit().putString("gridSource", "https://example.invalid").putString("gridQueue", "1.1")
+                .putString("gridCache", org.json.JSONObject().put("for", "https://example.invalid 1.1").put("at", now)
+                    .put("queue", 1).put("days", """[{"from":"$day","series":[{"time_series_id":$slot,"outage_queue_id":1,"type":"OFF"}]}]""")
+                    .toString()).commit()
+            expect("29-outage", null, "grid")
+            tapClock(toggle = false)
+            expect("30-outage-open", true, "grid")
+            tapClock(toggle = false)
+            expect("30-outage-closed", false, "grid")
+            holdPanel()
+            screen("31-quick", "Швидкі дії")
+            shell("input keyevent KEYCODE_BACK")
+            tapClock(toggle = false)
+            expect("32-outage-reopened", true, "grid")
+            tapClock(toggle = true)
+            expect("33-outage-dismissed", null)
+        } finally {
+            ctx.prefs.edit().remove("gridSource").remove("gridQueue").remove("gridCache").commit()
+        }
+
+        shell("pm grant ${ctx.packageName} android.permission.POST_NOTIFICATIONS")
+        val notifications = ctx.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            ctx.prefs.edit().putBoolean("signal", true).commit()
+            Clocks.startTimer(ctx, 3)
+            shell("input keyevent KEYCODE_SLEEP")
+            await("alarm while asleep") { notifications.activeNotifications.isNotEmpty() }
+            check(!ctx.getSystemService(PowerManager::class.java).isInteractive) { "Screen was on" }
+            Clocks.action(ctx, "timer", "reset")
+            await("alarm cleared") { notifications.activeNotifications.isEmpty() }
+        } finally {
+            Clocks.action(ctx, "timer", "reset")
+            ctx.prefs.edit().remove("signal").commit()
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
         }
     }
 }

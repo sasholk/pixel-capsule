@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import java.lang.ref.WeakReference
 import android.media.MediaMetadata as Meta
 import android.media.session.MediaController
 import android.media.session.PlaybackState as PS
@@ -26,6 +27,17 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     private var artist = ""
     private var duration = 0L
     private var cover: Bitmap? = null
+    private var source: WeakReference<Bitmap>? = null
+    private var sourceGeneration = 0
+    private var previousCover: Bitmap? = null
+    private var coverAnimator: ValueAnimator? = null
+    private var coverAlpha = 255
+    private val petals = Path().apply {
+        for (i in 0..11) addCircle(20*cos(i*PI/6).toFloat(), 20*sin(i*PI/6).toFloat(),
+            9f, Path.Direction.CW)
+        addCircle(0f, 0f, 24f, Path.Direction.CW)
+    }
+    private val redraw = Runnable { invalidate() }
     private var zoom = 0f
     private var animator:ValueAnimator? = null
     val animating get() = animator != null
@@ -41,28 +53,111 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         private set
 
     fun bind(controller:MediaController) {
+        val initial = session == null
         session=controller
         state=controller.playbackState
         val info=controller.metadata
-        title=info?.description?.title?.toString().orEmpty().ifBlank { "YouTube Music" }
-        artist=info?.description?.subtitle?.toString().orEmpty()
-        duration=info?.getLong(Meta.METADATA_KEY_DURATION) ?: 0
-        val bitmap=info?.description?.iconBitmap
-        if(cover !== bitmap) {
-            cover=bitmap
-            accent=olive
-            if(bitmap!=null && !bitmap.isRecycled) {
-                runCatching {
-                    val swatch=Bitmap.createScaledBitmap(bitmap,1,1,true)
-                        .copy(Bitmap.Config.ARGB_8888,false) ?: return@runCatching
-                    val hsv=FloatArray(3)
-                    Color.colorToHSV(swatch.getPixel(0,0),hsv)
-                    if(hsv[1]>.06f) accent=Color.HSVToColor(floatArrayOf(hsv[0],.33f,1f))
-                }
-            }
+        val desc = info?.description
+        val newTitle = desc?.title?.toString().orEmpty().ifBlank { "YouTube Music" }
+        val newArtist = desc?.subtitle?.toString().orEmpty()
+        if (title != newTitle || artist != newArtist) {
+            title = newTitle
+            artist = newArtist
+            prepareLabels()
         }
-        prepareLabels()
+        duration=info?.getLong(Meta.METADATA_KEY_DURATION) ?: 0
+        updateCover(desc?.iconBitmap?.takeUnless { it.isRecycled }, initial)
         invalidate()
+    }
+
+    // Own only display-sized opaque copies, never recycle a bitmap owned by MediaSession.
+    private fun thumbnail(bitmap: Bitmap): Bitmap {
+        val side = (68*d).roundToInt().coerceIn(1,256)
+        val result = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val input = if (bitmap.config == Bitmap.Config.HARDWARE)
+            requireNotNull(bitmap.copy(Bitmap.Config.ARGB_8888, false)) else bitmap
+        val crop = min(input.width, input.height)
+        val x = (input.width - crop) / 2
+        val y = (input.height - crop) / 2
+        result.eraseColor(Color.BLACK)
+        ink.alpha = 255
+        Canvas(result).drawBitmap(input, Rect(x, y, x+crop, y+crop), Rect(0, 0, side, side), ink)
+        return result
+    }
+
+    private fun accentOf(image: Bitmap?): Int {
+        if (image == null) return olive
+        val hsv = FloatArray(3)
+        Color.colorToHSV(image.getPixel(image.width/2, image.height/2), hsv)
+        return if (hsv[1] > .06f) Color.HSVToColor(floatArrayOf(hsv[0],.33f,1f)) else olive
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun channel(x: Int, y: Int) = (x + (y - x)*t).roundToInt()
+        return Color.rgb(channel(Color.red(a), Color.red(b)), channel(Color.green(a), Color.green(b)),
+            channel(Color.blue(a), Color.blue(b)))
+    }
+
+    private fun cancelCover() {
+        val active = coverAnimator
+        coverAnimator = null
+        active?.cancel()
+        previousCover = null
+        coverAlpha = 255
+    }
+
+    // If several tracks arrive in quick succession, continue from the actual blended frame.
+    private fun currentCover(): Bitmap? {
+        if (coverAlpha == 255) return cover
+        if (coverAlpha == 0) return previousCover
+        val size = (cover ?: previousCover)?.width ?: return null
+        val blend = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        artRect.set(0f, 0f, size.toFloat(), size.toFloat())
+        Canvas(blend).drawLayers()
+        return blend
+    }
+
+    private fun updateCover(input: Bitmap?, initial: Boolean) {
+        if (input == null && cover == null) return
+        if (input != null && source?.get() === input && sourceGeneration == input.generationId) return
+        source = input?.let { WeakReference(it) }
+        sourceGeneration = input?.generationId ?: 0
+        val next = input?.let { runCatching { thumbnail(it) }.getOrNull() }
+        // MediaController can return different parcelled copies of the same artwork.
+        val unchanged = if (next == null) cover == null else cover?.sameAs(next) == true
+        if (unchanged) return
+        val from = currentCover()
+        val startColor = accent
+        val endColor = accentOf(next)
+        cancelCover()
+        cover = next
+        if (initial || !ValueAnimator.areAnimatorsEnabled()) {
+            accent = endColor
+            return
+        }
+        previousCover = from
+        coverAlpha = 0
+        val transition = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 150L
+            addUpdateListener {
+                val t = it.animatedFraction
+                coverAlpha = (255*t).roundToInt()
+                accent = blend(startColor, endColor, t)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (coverAnimator !== animation) return
+                    coverAnimator = null
+                    previousCover = null
+                    coverAlpha = 255
+                    accent = endColor
+                    invalidate()
+                }
+            })
+        }
+        coverAnimator = transition
+        transition.start()
     }
 
     // Measure with the same Paint used by Canvas, at bind/resize time only.
@@ -107,13 +202,20 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         session=null; state=null; title=""; artist=""; cover=null; accent=olive
         displayTitle=""; displayArtist=""
         cancelAnimation()
+        cancelCover()
+        source = null
+        removeCallbacks(redraw)
+        cancelGestures()
+        open=false; zoom=0f
+        invalidate()
+    }
+
+    fun cancelGestures() {
         val now = SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         touch.onTouchEvent(cancel)
         cancel.recycle()
         control=false
-        open=false; zoom=0f
-        invalidate()
     }
 
     fun expand(value:Boolean) {
@@ -157,17 +259,25 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         if(!canToggle()) return
         val controls=session?.transportControls ?: return
         if(state.playing) controls.pause() else controls.play()
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+
+    private fun userExpand(value: Boolean) {
+        if (session == null || value == open) return
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        expand(value)
     }
     private val touch = GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
         override fun onDown(e:MotionEvent)=true
         override fun onDoubleTap(e:MotionEvent):Boolean { toggle(); return true }
         override fun onSingleTapConfirmed(e:MotionEvent):Boolean {
-            if(!open) expand(true) else if(e.y<topBar) expand(false)
+            if(!open) userExpand(true) else if(e.y<topBar) userExpand(false)
             return true
         }
         override fun onLongPress(e:MotionEvent) {
             if(session==null) return
             expand(false)
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     })
@@ -180,7 +290,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             control=open && !animating && down>=topBar+104*d
         }
         if(e.action==MotionEvent.ACTION_UP && abs(e.y-down)>36*d) {
-            expand(e.y>down)
+            userExpand(e.y>down)
             val cancel=MotionEvent.obtain(e)
             cancel.action=MotionEvent.ACTION_CANCEL
             touch.onTouchEvent(cancel)
@@ -191,8 +301,14 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             if(e.action==MotionEvent.ACTION_UP && open && e.y>=topBar+104*d) {
                 val buttons=session?.transportControls ?: return true
                 when {
-                    e.x<width*.35f -> if(supports(PS.ACTION_SKIP_TO_PREVIOUS)) buttons.skipToPrevious()
-                    e.x>width*.65f -> if(supports(PS.ACTION_SKIP_TO_NEXT)) buttons.skipToNext()
+                    e.x<width*.35f -> if(supports(PS.ACTION_SKIP_TO_PREVIOUS)) {
+                        buttons.skipToPrevious()
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    }
+                    e.x>width*.65f -> if(supports(PS.ACTION_SKIP_TO_NEXT)) {
+                        buttons.skipToNext()
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    }
                     else -> toggle()
                 }
             }
@@ -200,20 +316,33 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         return true
     }
 
+    private fun Canvas.drawLayers() {
+        fun layer(bitmap: Bitmap?, opacity: Int) {
+            ink.color = olive
+            ink.alpha = opacity
+            if (bitmap == null) drawRect(artRect, ink) else drawBitmap(bitmap, null, artRect, ink)
+        }
+        if (coverAlpha < 255) layer(previousCover, 255)
+        if (coverAlpha > 0) layer(cover, coverAlpha)
+    }
+
     private fun Canvas.art(x:Float,y:Float,r:Float) {
-        val bmp=cover
-        ink.color=olive
-        if(bmp==null || bmp.isRecycled) { drawCircle(x,y,r,ink); return }
         save()
         artClip.rewind()
         artClip.addCircle(x,y,r,Path.Direction.CW)
         clipPath(artClip)
         artRect.set(x-r,y-r,x+r,y+r)
-        drawBitmap(bmp,null,artRect,ink)
+        drawLayers()
         restore()
     }
 
+    override fun onDetachedFromWindow() {
+        removeCallbacks(redraw)
+        super.onDetachedFromWindow()
+    }
+
     override fun onDraw(c:Canvas) = with(c) {
+        removeCallbacks(redraw)
         if(session==null) return@with
         scale(d,d)
         val w=width/d
@@ -238,7 +367,8 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
                 val a = if(moving) 6+4*sin(now/180.0+i*1.8).toFloat() else 4f
                 drawRoundRect(mid+37+i*5,cy-a,mid+40+i*5,cy+a,2f,2f,ink)
             }
-            if (moving && !animating) postInvalidateOnAnimation()
+            if (moving && !animating && coverAnimator == null && isAttachedToWindow)
+                postOnAnimationDelayed(redraw, 24L)
         }
         // Move one cover between anchors rather than swapping two images mid-transition.
         val artX = mid-49 + (100-mid)*zoom
@@ -294,8 +424,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             val layer = if (reveal < 1f) saveLayerAlpha(0f, y-31f, w, y+31f,
                 (255f * reveal).roundToInt()) else null
             ink.color=if(canToggle()) accent else Color.GRAY
-            for(i in 0..11) drawCircle(mid+20*cos(i*PI/6).toFloat(),y+20*sin(i*PI/6).toFloat(),9f,ink)
-            drawCircle(mid,y,24f,ink)
+            save()
+            translate(mid,y)
+            drawPath(petals,ink)
+            restore()
             fun triangle(x:Float,dir:Float) {
                 arrow.rewind()
                 arrow.moveTo(x-7*dir,y-10)
@@ -320,6 +452,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             if (layer != null) restoreToCount(layer)
         }
         restore()
-        if (!animating && state.playing && duration>0) postInvalidateDelayed(500)
+        if (!animating && coverAnimator == null && state.playing && duration>0 && isAttachedToWindow)
+            postOnAnimationDelayed(redraw, 500L)
     }
 }

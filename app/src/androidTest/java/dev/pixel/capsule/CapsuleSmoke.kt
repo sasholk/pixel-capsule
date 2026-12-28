@@ -9,6 +9,8 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.*
 import android.view.inspector.WindowInspector
+import android.view.MotionEvent
+import android.view.InputDevice
 import java.io.File
 
 /** Executed by scripts/emulator-smoke.sh on a disposable emulator. No audio or network. */
@@ -90,7 +92,7 @@ class CapsuleSmoke : Instrumentation() {
         // The overlay may disappear before SystemUI has rendered its panel.
         // Inspect only the foreground package on this disposable test device.
         val panel = name == "06-notifications" || name == "08-quick-settings"
-        val settling = if (panel) 3000L else if (name in setOf("07-restored", "09-still-paused")) 1600L else 500L
+        val settling = if (panel || name == "01-compact") 3000L else if (name in setOf("07-restored", "09-still-paused")) 1600L else 500L
         val started = SystemClock.elapsedRealtime()
         var since = 0L
         var last = ""
@@ -128,15 +130,25 @@ class CapsuleSmoke : Instrumentation() {
     }
 
     private fun tap(pause: Boolean = false) {
-        var point = ""
+        var x = 0f
+        var y = 0f
         runOnMainSync {
             val p = checkNotNull(player())
             val loc = IntArray(2)
             p.getLocationOnScreen(loc)
-            val y = if (pause) p.topBar + (135 * p.resources.displayMetrics.density).toInt() else p.topBar / 2
-            point = "${loc[0] + p.width / 2} ${loc[1] + y}"
+            val offset = if (pause) p.topBar + (135 * p.resources.displayMetrics.density).toInt() else p.topBar / 2
+            // Target the visible cover, away from the physical camera cutout.
+            x = loc[0] + p.width / 2f - if (pause) 0f else 49f * p.resources.displayMetrics.density
+            y = loc[1] + offset.toFloat()
         }
-        shell("input tap $point")
+        events.add("Touchscreen tap $x $y")
+        val down = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(automation.injectInputEvent(event, true)) { "Touch injection failed" } }
+            finally { event.recycle() }
+        }
     }
 
     private fun exercise() {

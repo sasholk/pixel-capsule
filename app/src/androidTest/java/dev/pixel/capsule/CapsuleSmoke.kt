@@ -65,10 +65,11 @@ class CapsuleSmoke : Instrumentation() {
         }
     }
 
-    private fun shell(command: String) {
+    private fun shell(command: String): String {
         val fd = automation.executeShellCommand(command)
         val output = ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
         events.add("$command $output")
+        return output.trim()
     }
 
     private fun capture(name: String, expanded: Boolean? = null): Boolean {
@@ -107,12 +108,22 @@ class CapsuleSmoke : Instrumentation() {
             it.singleOrNull()
         }
 
+    private val selection by lazy {
+        IslandService::class.java.getDeclaredField("selected").apply { isAccessible = true }
+    }
+
+    private fun activityPanel(): ActivityPanel? = WindowInspector.getGlobalWindowViews()
+        .filterIsInstance<ActivityPanel>().filter { it.isAttachedToWindow }.let {
+            check(it.size <= 1) { "Duplicate activity panels" }
+            it.singleOrNull()
+        }
+
     // Poll the actual WindowManager roots on the UI thread. Reject transient success.
-    private fun expect(name: String, expanded: Boolean?) {
+    private fun expect(name: String, expanded: Boolean?, kind: String? = null, shade: Boolean = false) {
         step = name
         // The overlay may disappear before SystemUI has rendered its panel.
         // Inspect only the foreground package on this disposable test device.
-        val panel = name == "06-notifications" || name == "08-quick-settings"
+        val panel = shade || name == "06-notifications" || name == "08-quick-settings"
         val settling = if (panel || name == "01-compact") 3000L else if (name in setOf("07-restored", "09-still-paused")) 1600L else 500L
         val started = SystemClock.elapsedRealtime()
         var since = 0L
@@ -121,8 +132,17 @@ class CapsuleSmoke : Instrumentation() {
             var matches = false
             runOnMainSync {
                 val p = player()
-                last = p?.let { "${it.width}x${it.height} open=${it.open} animating=${it.animating}" } ?: "hidden"
-                matches = if (expanded == null) p == null else p != null && p.isShown &&
+                val card = activityPanel()
+                val selected = card?.let { selection.get(it.context) }
+                last = p?.let { "${it.width}x${it.height} open=${it.open} animating=${it.animating}" }
+                    ?: card?.let { "panel=$selected ${it.width}x${it.height}" } ?: "hidden"
+                matches = if (kind != null) {
+                    p == null && card != null && card.isShown && card.width > 0 && card.height > 0 &&
+                        card.alpha == 1f && selected == kind && !card.animating &&
+                        (expanded == null || card.open == expanded) &&
+                        (name != "20-timer-finished" || card.contentDescription?.startsWith("Час вийшов") == true)
+                } else if (expanded == null) p == null && card == null
+                else card == null && p != null && p.isShown &&
                     p.alpha == 1f && p.scaleX == 1f && p.scaleY == 1f &&
                     (p.layoutParams as android.view.WindowManager.LayoutParams).flags and
                         android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0 &&
@@ -137,7 +157,7 @@ class CapsuleSmoke : Instrumentation() {
             }
             if (!matches) since = 0L else if (since == 0L) since = now
             if (since != 0L && now - since >= settling) {
-                if (capture(name, expanded)) {
+                if (capture(name, expanded.takeIf { kind == null })) {
                     events.add("$name $last stable at ${now - started}ms")
                     return
                 }
@@ -148,7 +168,7 @@ class CapsuleSmoke : Instrumentation() {
             }
             SystemClock.sleep(40)
         }
-        error("$name expected expanded=$expanded, got $last")
+        error("$name expected expanded=$expanded kind=$kind, got $last")
     }
 
     private fun playback(playing: Boolean) {
@@ -170,6 +190,24 @@ class CapsuleSmoke : Instrumentation() {
             x = loc[0] + p.width / 2f - if (pause) 0f else 49f * p.resources.displayMetrics.density
             y = loc[1] + offset.toFloat()
         }
+        touch(x, y)
+    }
+
+    private fun tapClock(toggle: Boolean) {
+        var x = 0f
+        var y = 0f
+        runOnMainSync {
+            val panel = checkNotNull(activityPanel())
+            val loc = IntArray(2)
+            panel.getLocationOnScreen(loc)
+            val dp = panel.resources.displayMetrics.density
+            x = loc[0] + if (toggle) panel.width * .25f else panel.width / 2f - 48f * dp
+            y = loc[1] + if (toggle) panel.topBar + 131f * dp else panel.topBar / 2f
+        }
+        touch(x, y)
+    }
+
+    private fun touch(x: Float, y: Float) {
         events.add("Touchscreen tap $x $y")
         val down = SystemClock.uptimeMillis()
         for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -177,6 +215,35 @@ class CapsuleSmoke : Instrumentation() {
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             try { check(automation.injectInputEvent(event, true)) { "Touch injection failed" } }
             finally { event.recycle() }
+        }
+    }
+
+    private fun swipeLeft() {
+        var start = 0f
+        var end = 0f
+        var y = 0f
+        runOnMainSync {
+            val panel = checkNotNull(activityPanel())
+            val loc = IntArray(2)
+            panel.getLocationOnScreen(loc)
+            start = loc[0] + panel.width * .84f
+            end = loc[0] + panel.width * .16f
+            y = loc[1] + minOf(panel.height / 2f, 24f * panel.resources.displayMetrics.density)
+        }
+        events.add("Touchscreen swipe left $start → $end at $y")
+        val down = SystemClock.uptimeMillis()
+        for (i in 0..4) {
+            val action = when (i) {
+                0 -> MotionEvent.ACTION_DOWN
+                4 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                start + (end - start) * i / 4f, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(automation.injectInputEvent(event, true)) { "Swipe injection failed" } }
+            finally { event.recycle() }
+            if (i < 4) SystemClock.sleep(20)
         }
     }
 
@@ -284,5 +351,66 @@ class CapsuleSmoke : Instrumentation() {
         expect("12-released", null)
         memory("detached")
         check(draws.size >= 2) { "Fewer than two intermediate draws in the slowed probe" }
+        exerciseActivities()
+    }
+
+    private fun exerciseActivities() {
+        val ctx = targetContext
+        fun item(kind: String) = Clocks.items(ctx).single { it.kind == kind }
+        try {
+            Clocks.startTimer(ctx, 180)
+            expect("13-timer", null, "timer")
+            check(item("timer").running)
+            Clocks.startWatch(ctx)
+            playback(true)
+            session.isActive = true
+            expect("14-three-activities", null, "timer")
+            check(item("watch").running)
+            shell("cmd statusbar expand-notifications")
+            expect("15-activities-shade", null, shade = true)
+            shell("cmd statusbar collapse")
+            expect("16-timer-restored", null, "timer")
+            swipeLeft()
+            expect("17-swipe-watch", null, "watch")
+            swipeLeft()
+            expect("18-swipe-music", false)
+            session.isActive = false
+            Clocks.action(ctx, "timer", "reset")
+            expect("19-watch", null, "watch")
+            tapClock(toggle = false)
+            expect("19-watch-expanded", true, "watch")
+            tapClock(toggle = true)
+            expect("19-watch-paused", true, "watch")
+            val frozen = item("watch")
+            check(!frozen.running)
+            // The stopwatch label uses whole seconds. Cross a tick while paused.
+            SystemClock.sleep(1100)
+            check(item("watch") == frozen)
+            tapClock(toggle = true)
+            expect("19-watch-resumed", true, "watch")
+            check(item("watch").running)
+            Clocks.startTimer(ctx, 2)
+            val deadline = SystemClock.elapsedRealtime() + 7000
+            while (!item("timer").finished && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(100)
+            }
+            check(item("timer").finished && !item("timer").running)
+            expect("20-timer-finished", null, "timer")
+        } finally {
+            Clocks.action(ctx, "timer", "reset")
+            Clocks.action(ctx, "watch", "reset")
+        }
+        expect("21-activities-cleared", null)
+        if (shell("getprop ro.kernel.qemu") == "1") {
+            try {
+                shell("cmd battery unplug -f")
+                expect("22-unplugged", null)
+                shell("cmd battery set -f ac 1")
+                expect("23-power", null, "power")
+            } finally {
+                shell("cmd battery reset -f")
+            }
+            expect("24-power-expired", null)
+        }
     }
 }

@@ -213,7 +213,9 @@ class CapsuleSmoke : Instrumentation() {
         for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try { check(automation.injectInputEvent(event, true)) { "Touch injection failed" } }
+            // Waiting for DOWN to be handled can outlast the long-press timeout on a cold emulator.
+            val wait = action == MotionEvent.ACTION_UP
+            try { check(automation.injectInputEvent(event, wait)) { "Touch injection failed" } }
             finally { event.recycle() }
         }
     }

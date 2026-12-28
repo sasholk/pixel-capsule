@@ -1,0 +1,12 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.0.20'
+}
+sourceSets.main.kotlin {
+    srcDirs 'checks', 'app/src/main/java'
+    include 'StateCheck.kt', '**/State.kt'
+}
+tasks.register('checkState', JavaExec) {
+    dependsOn classes
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'StateCheckKt'
+}

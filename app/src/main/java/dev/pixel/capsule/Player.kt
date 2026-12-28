@@ -11,7 +11,7 @@ import android.media.session.MediaController
 import android.media.session.PlaybackState as PS
 import android.os.SystemClock
 import android.text.TextPaint
-import android.text.TextUtils
+import android.icu.text.BreakIterator
 import android.view.*
 import kotlin.math.*
 
@@ -65,14 +65,28 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         invalidate()
     }
 
+    // Measure with the same Paint used by Canvas, at bind/resize time only.
+    private fun fitLabel(text: String, limit: Float): String {
+        if (ink.measureText(text) <= limit) return text
+        val space = limit - ink.measureText("…")
+        if (space <= 0f) return ""
+        val end = ink.breakText(text, true, space, null)
+        val clusters = BreakIterator.getCharacterInstance().apply { setText(text) }
+        var boundary = if (clusters.isBoundary(end)) end else clusters.preceding(end)
+        while (boundary > 0 && ink.measureText(text, 0, boundary) > space) {
+            boundary = clusters.preceding(boundary)
+        }
+        return text.take(boundary.coerceAtLeast(0)).trimEnd() + "…"
+    }
+
     private fun prepareLabels() {
         val limit = max(1f, width/d - 120f)
         ink.typeface = Typeface.DEFAULT_BOLD
         ink.textSize = 18f
-        displayTitle = TextUtils.ellipsize(title, ink, limit, TextUtils.TruncateAt.END).toString()
+        displayTitle = fitLabel(title, limit)
         ink.typeface = Typeface.DEFAULT
         ink.textSize = 14f
-        displayArtist = TextUtils.ellipsize(artist, ink, limit, TextUtils.TruncateAt.END).toString()
+        displayArtist = fitLabel(artist, limit)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -235,6 +249,11 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         clipRect(mid-half,h,mid+half,bottom)
         translate(0f, h - 24 * (1 - zoom))
         val textX = artX + artRadius + 17
+        // Scale both axes together so neither the label nor the waveform is cut mid-flight.
+        val room = (mid + half - textX - 18f).coerceAtLeast(0f)
+        val contentScale = (room / max(1f, w - 120f)).coerceIn(0f, 1f)
+        save()
+        scale(contentScale, contentScale, textX, 8f)
         ink.textAlign=Paint.Align.LEFT
         ink.typeface=Typeface.DEFAULT_BOLD
         ink.textSize=18f
@@ -262,8 +281,14 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         drawPath(wave,ink)
         ink.style=Paint.Style.FILL
         restore()
-        if (bottom > h + 80f) {
+        restore()
+        // Reveal the entire control row inside the moving bottom edge.
+        val reveal = ((bottom - h - 118f) / 57f).coerceIn(0f, 1f)
+        if (reveal > 0f) {
             val y=135f
+            val centerY = min(y, bottom - h - 32f * reveal + 24 * (1 - zoom))
+            translate(0f, centerY - y)
+            scale(reveal, reveal, mid, y)
             ink.color=if(canToggle()) accent else Color.GRAY
             ink.alpha=details
             for(i in 0..11) drawCircle(mid+20*cos(i*PI/6).toFloat(),y+20*sin(i*PI/6).toFloat(),9f,ink)

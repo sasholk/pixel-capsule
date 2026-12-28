@@ -281,13 +281,28 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     })
+    var cycle: (() -> Unit)? = null
+    var otherActivities = 0
+        set(value) {
+            if (field != value) { field = value; invalidate() }
+        }
+    private var startX = 0f
     private var down=0f
     private var control=false
     override fun onTouchEvent(e:MotionEvent):Boolean {
         if(e.action==MotionEvent.ACTION_OUTSIDE) { expand(false); return true }
         if(e.action==MotionEvent.ACTION_DOWN) {
+            startX=e.x
             down=e.y
             control=open && !animating && down>=topBar+104*d
+        }
+        if (e.action == MotionEvent.ACTION_UP && abs(e.x-startX) > max(36*d, abs(e.y-down))) {
+            cancelGestures()
+            if (otherActivities > 0) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                cycle?.invoke()
+            }
+            return true
         }
         if(e.action==MotionEvent.ACTION_UP && abs(e.y-down)>36*d) {
             userExpand(e.y>down)
@@ -358,6 +373,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             drawRoundRect(mid-half,cy-20+20*zoom,mid+half,bottom,radius,radius,ink)
         }
         val now = SystemClock.elapsedRealtime()
+        if (otherActivities > 0) {
+            ink.color = olive
+            for (i in 0 until otherActivities) drawCircle(mid+21+i*4f,cy,1.45f,ink)
+        }
         val details = PanelMotion.detailsAlpha(zoom)
         if (details < 255) {
             val moving = state.playing && ValueAnimator.areAnimatorsEnabled()

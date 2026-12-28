@@ -9,6 +9,10 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.media.session.MediaController
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
@@ -16,8 +20,20 @@ import android.view.accessibility.AccessibilityEvent
 
 class IslandService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java)!! }
-    private val view by lazy { Player(this, ::resize) }
-    private val music by lazy { Music(this, ::show, ::detach) }
+    private val view by lazy { Player(this, ::resize).also { it.cycle = ::cycle } }
+    private val panel by lazy { ActivityPanel(this, ::resize, ::cycle, ::act) }
+    private val connections by lazy { Connections(this, ::connection) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = Runnable { render() }
+    private val events = mutableMapOf<String, Pair<LiveItem, Long>>()
+    private var controller: MediaController? = null
+    private var panelAttached = false
+    private var selected = ""
+    private var pinned: String? = null
+    private var completed = false
+    private var choices = emptyList<LiveItem>()
+    private var awake = true
+    private val music by lazy { Music(this, ::show, ::musicStopped) }
     private var bound = false
     private var attached = false
     private var exiting = false
@@ -30,10 +46,18 @@ class IslandService : AccessibilityService() {
         setFitInsetsTypes(0)
     }
 
-    private val changes = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> sync() }
+    private val panelParams = LP().apply { copyFrom(params) }
+    private val changes = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            "timer", "watch" -> render()
+            "power", "audio" -> { events.remove(key); render() }
+            else -> sync()
+        }
+    }
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context:Context, intent:Intent) {
-            if(intent.action == Intent.ACTION_SCREEN_OFF) music.stop() else sync()
+            awake = intent.action != Intent.ACTION_SCREEN_OFF
+            sync()
         }
     }
 
@@ -59,12 +83,113 @@ class IslandService : AccessibilityService() {
         if (bound) sync()
     }
 
-    private fun allowed() = bound && LivePolicy.visible(
+    private fun allowed() = bound && awake && LivePolicy.visible(
         prefs.getBoolean("enabled",false),getSystemService(PowerManager::class.java)!!.isInteractive,
         getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked,
-        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,mediaGranted(),shadeOpen())
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,true,shadeOpen())
 
-    private fun sync() { if(allowed()) music.start() else music.stop() }
+    private fun sync() {
+        if (!allowed()) {
+            connections.stop()
+            music.stop()
+            return
+        }
+        connections.start()
+        if (mediaGranted()) music.start() else if (controller != null) music.stop()
+        render()
+    }
+
+    private fun musicStopped() {
+        controller = null
+        detach()
+        render()
+    }
+
+    private fun show(controller: MediaController?) {
+        this.controller = controller
+        render(rebind = true)
+    }
+
+    private fun connection(kind: String, item: LiveItem?) {
+        if (item == null) events.remove(kind)
+        else if (allowed() && prefs.getBoolean(kind, true)) {
+            events[kind] = item to (SystemClock.elapsedRealtime() + 4500L)
+        }
+        render()
+    }
+
+    private fun cycle() {
+        if (choices.size < 2) return
+        pinned = Activities.cycle(choices, selected)
+        render()
+    }
+
+    private fun act(command: String) {
+        if (command == "dismiss") {
+            events.remove(selected)
+            render()
+        } else Clocks.action(this, selected, command)
+    }
+
+    private fun clearPanel() {
+        if (!panelAttached) return
+        panelAttached = false
+        panel.animate().cancel()
+        panel.clear()
+        wm.removeViewImmediate(panel)
+    }
+
+    private fun render(rebind: Boolean = false) {
+        handler.removeCallbacks(tick)
+        if (!allowed()) {
+            choices = emptyList()
+            events.clear()
+            selected = ""
+            pinned = null
+            clearPanel()
+            detach()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        events.entries.removeAll { it.value.second <= now }
+        val clocks = Clocks.items(this)
+        val done = clocks.any { it.finished }
+        val justFinished = done && !completed
+        if (justFinished) pinned = null
+        completed = done
+        val flashes = events.values.sortedByDescending { it.second }.map { it.first }
+        choices = Activities.ordered(clocks, flashes, controller != null)
+        val nextTick = if (clocks.any { it.running }) 1000L else Long.MAX_VALUE
+        val delay = minOf(nextTick, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
+        if (delay != Long.MAX_VALUE) handler.postDelayed(tick, delay)
+        if (choices.none { it.kind == pinned }) pinned = null
+        val current = choices.firstOrNull { it.kind == pinned } ?: choices.firstOrNull()
+        val changed = selected != current?.kind
+        selected = current?.kind.orEmpty()
+        if (current == null || current.kind == "music") {
+            clearPanel()
+            view.otherActivities = (choices.size - 1).coerceAtLeast(0)
+            if (rebind || !attached || exiting || current == null) displayMusic(controller)
+            return
+        }
+        detach()
+        if (changed) clearPanel()
+        panel.bind(current, choices.size)
+        if (!panelAttached) {
+            sizePanel()
+            val animate = ValueAnimator.areAnimatorsEnabled()
+            panel.alpha = if (animate) 0f else 1f
+            try {
+                wm.addView(panel, panelParams)
+                panelAttached = true
+            } catch (_: WindowManager.BadTokenException) {
+                panel.clear()
+                return
+            }
+            if (animate) panel.animate().alpha(1f).setDuration(160L).start()
+        }
+        if (justFinished) panel.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
 
     private fun cancelPresence() {
         transitionId++
@@ -81,7 +206,7 @@ class IslandService : AccessibilityService() {
         wm.removeViewImmediate(view)
     }
 
-    private fun show(controller: MediaController?) {
+    private fun displayMusic(controller: MediaController?) {
         val animated = ValueAnimator.areAnimatorsEnabled()
         val change = overlayChange(allowed(), controller != null, attached, exiting, animated)
         when (change) {
@@ -126,31 +251,47 @@ class IslandService : AccessibilityService() {
     }
 
     private fun resize() {
+        if (panelAttached) {
+            sizePanel()
+            wm.updateViewLayout(panel, panelParams)
+            return
+        }
+        if (selected != "music" && !attached) return
+        size(params, view.needsLargeWindow) { view.topBar = it }
+        view.pivotX = params.width / 2f
+        view.pivotY = view.topBar / 2f
+        if (attached) wm.updateViewLayout(view,params)
+    }
+
+    private fun sizePanel() {
+        size(panelParams, panel.needsLargeWindow) { panel.topBar = it }
+    }
+
+    private fun size(lp: LP, expanded: Boolean, setTop: (Int) -> Unit) {
         val metrics = wm.currentWindowMetrics
         val cut = metrics.windowInsets.displayCutout?.boundingRectTop
         val d = resources.displayMetrics.density
         val w = metrics.bounds.width()
         val lens = if(cut!=null && !cut.isEmpty) cut.centerY() else (24*d).toInt()
-        view.topBar = maxOf((48*d).toInt(),lens*2)
-        params.width = if(view.needsLargeWindow) w-(24*d).toInt() else minOf((148*d).toInt(),w/2)
-        params.height = view.topBar + if(view.needsLargeWindow) (176*d).toInt() else 0
-        view.pivotX = params.width / 2f
-        view.pivotY = view.topBar / 2f
-        if(attached) wm.updateViewLayout(view,params)
+        val top = maxOf((48*d).toInt(), lens*2)
+        setTop(top)
+        lp.width = if (expanded) w-(24*d).toInt() else minOf((148*d).toInt(), w/2)
+        lp.height = top + if (expanded) (176*d).toInt() else 0
     }
 
     override fun onConfigurationChanged(config:Configuration) {
         super.onConfigurationChanged(config)
-        if(bound) { music.stop(); sync() }
+        if(bound) { clearPanel(); music.stop(); sync() }
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() { if(bound) view.expand(false) }
+    override fun onInterrupt() { if(panelAttached) panel.collapse() else if(bound) view.expand(false) }
     private fun release() {
         if(!bound) return
         bound=false
         SessionAccess.refresh=null
         SessionAccess.disconnected=null
         prefs.unregisterOnSharedPreferenceChangeListener(changes)
+        connections.stop()
         unregisterReceiver(screen)
         music.stop()
     }

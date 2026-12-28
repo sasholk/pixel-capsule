@@ -15,6 +15,7 @@ old=$(adb shell settings get secure enabled_accessibility_services | tr -d '\r')
 cleanup() {
     set +e
     adb shell cmd statusbar collapse
+    adb shell cmd battery reset
     adb shell settings delete secure enabled_accessibility_services
     adb shell settings put secure accessibility_enabled 0
     adb shell cmd notification disallow_listener "$app/$app.SessionAccess"
@@ -29,7 +30,7 @@ adb shell wm dismiss-keyguard
 adb shell input keyevent KEYCODE_HOME
 adb logcat -c
 status=0
-timeout 150 adb shell am instrument -w -r "$app.test/$app.CapsuleSmoke" | tee "$out/result.txt" || status=$?
+timeout 240 adb shell am instrument -w -r "$app.test/$app.CapsuleSmoke" | tee "$out/result.txt" || status=$?
 adb logcat -d -s AndroidRuntime:E ActivityManager:W AccessibilityManagerService:W > "$out/logcat.txt"
 adb exec-out run-as "$app" tar -cf - -C files/smoke . | tar -xf - -C "$out"
 [[ "$status" == 0 ]]

@@ -40,6 +40,7 @@ fun main() {
     check(shown(false, playing))
     checkPanelMotion()
     checkOverlay()
+    checkActivities()
     println("State checks passed")
 }
 
@@ -87,4 +88,19 @@ private fun checkOverlay() {
     check(overlayChange(true,true,true,true,true) == OverlayChange.RESUME)
     check(overlayChange(true,false,true,false,false) == OverlayChange.REMOVE)
     println("Overlay transition and privacy checks passed")
+}
+
+private fun checkActivities() {
+    val timer = LiveItem("timer", "Таймер", "01:30", true)
+    val watch = LiveItem("watch", "Секундомір", "00:14", true)
+    val plug = LiveItem("power", "Живлення", "83%")
+    val audio = LiveItem("audio", "Аудіо", "Bluetooth")
+    val queue = Activities.ordered(listOf(watch, timer), listOf(audio, plug), true)
+    check(queue.map { it.kind } == listOf("audio", "power", "timer", "watch", "music"))
+    check(Activities.cycle(queue, "music") == "audio")
+    check(Activities.cycle(queue, "timer") == "watch")
+    check(Activities.cycle(emptyList(), "music") == null)
+    check(Activities.ordered(listOf(timer.copy(finished = true)), listOf(plug), true).first().finished)
+    check(Activities.ordered(listOf(watch), emptyList(), false) == listOf(watch))
+    check(Activities.percent(3, 4) == "75%" && Activities.percent(1, 0) == "—")
 }

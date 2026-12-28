@@ -96,3 +96,25 @@ fun overlayChange(allowed: Boolean, playing: Boolean, attached: Boolean, exiting
     exiting -> OverlayChange.IGNORE
     else -> OverlayChange.EXIT
 }
+
+data class LiveItem(
+    val kind: String, val title: String, val value: String,
+    val running: Boolean = false, val finished: Boolean = false
+)
+
+object Activities {
+    fun ordered(clocks: List<LiveItem>, events: List<LiveItem>, music: Boolean) = buildList {
+        addAll(clocks.filter { it.finished })
+        addAll(events)
+        addAll(clocks.filterNot { it.finished }.sortedBy { it.kind != "timer" })
+        if (music) add(LiveItem("music", "YouTube Music", ""))
+    }
+
+    fun cycle(items: List<LiveItem>, current: String): String? {
+        if (items.isEmpty()) return null
+        return items[(items.indexOfFirst { it.kind == current } + 1) % items.size].kind
+    }
+
+    fun percent(level: Int, scale: Int): String =
+        if (scale <= 0 || level !in 0..scale) "—" else "${(level * 100.0 / scale).roundToInt()}%"
+}

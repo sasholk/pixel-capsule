@@ -22,8 +22,13 @@ fun main() {
     check(LivePolicy.position(200, 100, 500, 0f, 900) == 200L)
     check(LivePolicy.position(200, 100, 900, 1f, 900) == 900L)
     check(LivePolicy.position(-1, 100, 900, 1f, 900) == 0L)
-    val candidates = listOf("other" to 4, LivePolicy.YTM to 1, LivePolicy.YTM to 2)
-    check(LivePolicy.choose(candidates, {it.first}, {it.second}) == candidates.last())
-    check(LivePolicy.choose(candidates.take(1), {it.first}, {it.second}) == null)
+    val paused = LivePolicy.YTM to false
+    val playing = LivePolicy.YTM to true
+    fun pick(vararg sessions: Pair<String, Boolean>) =
+        LivePolicy.choose(sessions.toList(), { it.first }, { it.second })
+    check(pick("other" to true, paused) == null)
+    check(pick(paused, playing) == playing)
+    check(pick(paused) == null)
+    check(pick(playing) == playing)
     println("State checks passed")
 }

@@ -54,7 +54,6 @@ object LivePolicy {
     }
 
     fun <T> choose(candidates: List<T>, packageOf: (T) -> String,
-                   priority: (T) -> Int): T? = candidates.asSequence()
-        .filter { packageOf(it) == YTM && priority(it) > 0 }
-        .maxByOrNull(priority)
+                   playing: (T) -> Boolean): T? =
+        candidates.firstOrNull { packageOf(it) == YTM && playing(it) }
 }

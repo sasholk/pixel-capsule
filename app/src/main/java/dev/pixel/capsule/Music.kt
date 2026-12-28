@@ -33,14 +33,8 @@ class Music(context: Context, val emit: (MediaController?) -> Unit) {
 
     private fun render() {
         if (!active) return
-        emit(LivePolicy.choose(watched, { it.packageName }) {
-            when (it.playbackState?.state) {
-                PlaybackState.STATE_PLAYING -> 3
-                PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> 2
-                PlaybackState.STATE_PAUSED -> 1
-                else -> 0
-            }
-        })
+        // Keep paused controllers subscribed so playback can resume without a session change.
+        emit(LivePolicy.choose(watched, { it.packageName }) { it.playbackState.playing })
     }
 
     private fun reload() {

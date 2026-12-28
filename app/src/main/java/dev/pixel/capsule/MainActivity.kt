@@ -11,7 +11,7 @@ import android.animation.ValueAnimator
 import android.view.animation.OvershootInterpolator
 import kotlin.math.*
 
-class MainActivity : Activity() {
+class DemoActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)

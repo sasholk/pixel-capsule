@@ -41,3 +41,20 @@ class State {
         }
     }
 }
+
+object LivePolicy {
+    const val YTM = "com.google.android.apps.youtube.music"
+    fun visible(enabled: Boolean, interactive: Boolean, locked: Boolean, portrait: Boolean,
+                hasMusic: Boolean) = enabled && interactive && !locked && portrait && hasMusic
+
+    fun position(base: Long, updated: Long, now: Long, speed: Float, duration: Long): Long {
+        if (base < 0 || duration <= 0) return 0
+        val delta = if (updated > 0) (now - updated).coerceAtLeast(0) else 0
+        return (base + delta * speed.toDouble()).toLong().coerceIn(0, duration)
+    }
+
+    fun <T> choose(candidates: List<T>, packageOf: (T) -> String,
+                   priority: (T) -> Int): T? = candidates.asSequence()
+        .filter { packageOf(it) == YTM && priority(it) > 0 }
+        .maxByOrNull(priority)
+}

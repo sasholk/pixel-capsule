@@ -283,14 +283,17 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         restore()
         restore()
         // Reveal the entire control row inside the moving bottom edge.
-        val reveal = ((bottom - h - 118f) / 57f).coerceIn(0f, 1f)
+        val reveal = ((bottom - h - 130f) / 45f).coerceIn(0f, 1f)
         if (reveal > 0f) {
             val y=135f
-            val centerY = min(y, bottom - h - 32f * reveal + 24 * (1 - zoom))
+            val scale = .82f + .18f * reveal
+            val centerY = min(y, bottom - h - 34f * scale + 24 * (1 - zoom))
             translate(0f, centerY - y)
-            scale(reveal, reveal, mid, y)
+            scale(scale, scale, mid, y)
+            // Composite the overlapping petals as a single shape during the fade.
+            val layer = if (reveal < 1f) saveLayerAlpha(0f, y-31f, w, y+31f,
+                (255f * reveal).roundToInt()) else null
             ink.color=if(canToggle()) accent else Color.GRAY
-            ink.alpha=details
             for(i in 0..11) drawCircle(mid+20*cos(i*PI/6).toFloat(),y+20*sin(i*PI/6).toFloat(),9f,ink)
             drawCircle(mid,y,24f,ink)
             fun triangle(x:Float,dir:Float) {
@@ -311,10 +314,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
                 val x=mid+dir*w*.29f
                 ink.color=if(supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT))
                     Color.WHITE else Color.DKGRAY
-                ink.alpha=details
                 triangle(x,dir)
                 drawRect(x+dir*10-2,y-10,x+dir*10+2,y+10,ink)
             }
+            if (layer != null) restoreToCount(layer)
         }
         restore()
         if (!animating && state.playing && duration>0) postInvalidateDelayed(500)

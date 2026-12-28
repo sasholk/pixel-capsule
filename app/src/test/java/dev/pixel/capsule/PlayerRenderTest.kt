@@ -79,6 +79,16 @@ class PlayerRenderTest {
                             }
                         }
                     }
+                    val bottom = (88 + 358 * fraction).toInt()
+                    if (bottom > 280) {
+                        for (yPixel in bottom-6 until bottom) {
+                            for (x in width/2-58..width/2+58) {
+                                check(Color.red(pixels[yPixel * width + x]) < 12) {
+                                    "Control clipped at bottom at $width/$frame"
+                                }
+                            }
+                        }
+                    }
                     if (frame == 15) check(pixels.count { it == Color.WHITE } > 80) { "Missing title" }
                     previousY = y
                     previousArea = area

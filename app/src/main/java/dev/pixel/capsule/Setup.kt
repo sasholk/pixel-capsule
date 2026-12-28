@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         val overlay = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.split(':')?.any { ComponentName.unflattenFromString(it)==service } == true
         line("Pixel Capsule",32f)
-        line("0.2   /   YouTube Music",20f)
+        line("0.3   /   YouTube Music",20f)
         line("1. Доступ до сповіщень дає Android змогу показати активні медіасесії. Капсула використовує лише YouTube Music, не зберігає повідомлень і не передає дані в мережу.")
         action(if(granted) "✓ Доступ до сповіщень" else "Відкрити доступ до сповіщень") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -63,7 +63,7 @@ class MainActivity : Activity() {
             isEnabled = isChecked || (overlay && granted)
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("enabled",checked).apply() }
         })
-        line("Увімкни трек у YouTube Music. Торкнися капсули для розгортання, двічі для паузи. Свайп угору згортає. Утримання відкриває налаштування.")
+        line("Увімкни трек у YouTube Music. Торкнися капсули для розгортання, двічі для паузи. На паузі та у відкритій шторці капсула зникає. Свайп угору згортає. Утримання відкриває налаштування.")
         action("Відкрити демо 0.1") { startActivity(Intent(this,DemoActivity::class.java)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(0xff171912.toInt());addView(list) })
     }

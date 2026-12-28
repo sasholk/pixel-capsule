@@ -3,6 +3,7 @@ package dev.pixel.capsule
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.*
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,31 +21,22 @@ val Context.prefs get() = getSharedPreferences("capsule", Context.MODE_PRIVATE)
 fun Context.mediaGranted() = getSystemService(NotificationManager::class.java)
     ?.isNotificationListenerAccessGranted(ComponentName(this,SessionAccess::class.java)) == true
 
-class MainActivity : Activity() {
-    private val olive = 0xffd6e5a8.toInt()
-    private val surface = 0xff21241d.toInt()
-    private val inner = 0xff34392d.toInt()
-    private val mainText = 0xfff0f2e8.toInt()
-    private val muted = 0xffc3c8b9.toInt()
-    private val ink = 0xff1b2210.toInt()
-    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
-    private lateinit var scroll: ScrollView
-    private lateinit var master: Switch
-    private lateinit var access: Button
-    private lateinit var music: Button
-    private val displays = mutableMapOf<String, (LiveItem?) -> Unit>()
-    private val refresh = Runnable { updateClocks() }
-    private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "timer" || key == "watch") updateClocks()
-    }
+abstract class OliveActivity : Activity() {
+    protected val olive = 0xffd6e5a8.toInt()
+    protected val surface = 0xff21241d.toInt()
+    protected val inner = 0xff34392d.toInt()
+    protected val mainText = 0xfff0f2e8.toInt()
+    protected val muted = 0xffc3c8b9.toInt()
+    protected val ink = 0xff1b2210.toInt()
+    protected fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 
-    private fun shape(color: Int, radius: Int) = GradientDrawable().apply {
+    protected fun shape(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
 
-    private fun LinearLayout.line(label: String, size: Float = 15f, color: Int = muted) =
-        TextView(this@MainActivity).also {
+    protected fun LinearLayout.line(label: String, size: Float = 15f, color: Int = muted) =
+        TextView(this@OliveActivity).also {
             it.text = label
             it.textSize = size
             it.setTextColor(color)
@@ -52,8 +44,8 @@ class MainActivity : Activity() {
             addView(it, MATCH_PARENT, WRAP_CONTENT)
         }
 
-    private fun LinearLayout.card(block: LinearLayout.() -> Unit) {
-        val card = LinearLayout(this@MainActivity).apply {
+    protected fun LinearLayout.card(block: LinearLayout.() -> Unit) {
+        val card = LinearLayout(this@OliveActivity).apply {
             orientation = LinearLayout.VERTICAL
             background = shape(surface, 26)
             setPadding(dp(18), dp(14), dp(18), dp(18))
@@ -62,13 +54,13 @@ class MainActivity : Activity() {
         addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
     }
 
-    private fun LinearLayout.row() = LinearLayout(this@MainActivity).also {
+    protected fun LinearLayout.row() = LinearLayout(this@OliveActivity).also {
         it.gravity = Gravity.CENTER_VERTICAL
         addView(it, MATCH_PARENT, WRAP_CONTENT)
     }
 
-    private fun LinearLayout.button(label: String, primary: Boolean = false, action: () -> Unit): Button {
-        val button = Button(this@MainActivity).apply {
+    protected fun LinearLayout.button(label: String, primary: Boolean = false, action: () -> Unit): Button {
+        val button = Button(this@OliveActivity).apply {
             text = label
             isAllCaps = false
             textSize = 15f
@@ -82,13 +74,14 @@ class MainActivity : Activity() {
         addView(button, LinearLayout.LayoutParams(if (horizontal) 0 else MATCH_PARENT, WRAP_CONTENT,
             if (horizontal) 1f else 0f).apply {
             topMargin = dp(8)
-            if (horizontal && childCount > 0) marginStart = dp(8)
+            gravity = Gravity.TOP // A centered row would push the margin out of its bottom edge.
+            if (horizontal && this@button.childCount > 0) marginStart = dp(8)
         })
         return button
     }
 
-    private fun LinearLayout.toggle(label: String, key: String, default: Boolean) =
-        Switch(this@MainActivity).also {
+    protected fun LinearLayout.toggle(label: String, key: String, default: Boolean, changed: (Boolean) -> Unit = {}) =
+        Switch(this@OliveActivity).also {
             it.text = label
             it.textSize = 17f
             it.setTextColor(mainText)
@@ -98,17 +91,20 @@ class MainActivity : Activity() {
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
             it.thumbTintList = ColorStateList(states, intArrayOf(olive, muted))
             it.trackTintList = ColorStateList(states, intArrayOf(0xff65714b.toInt(), inner))
-            it.setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
+            it.setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+                changed(checked)
+            }
             addView(it, MATCH_PARENT, WRAP_CONTENT)
         }
 
-    private fun LinearLayout.number(label: String, value: String, digits: Int, viewId: Int): EditText {
-        val column = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+    protected fun LinearLayout.number(label: String, value: String, digits: Int, viewId: Int): EditText {
+        val column = LinearLayout(this@OliveActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(column, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-            if (childCount > 0) marginStart = dp(10)
+            if (this@number.childCount > 0) marginStart = dp(10)
         })
         column.line(label, 14f).labelFor = viewId
-        return EditText(this@MainActivity).also {
+        return EditText(this@OliveActivity).also {
             it.id = viewId
             it.setSingleLine()
             it.inputType = InputType.TYPE_CLASS_NUMBER
@@ -122,6 +118,47 @@ class MainActivity : Activity() {
             it.minimumHeight = dp(56)
             column.addView(it, MATCH_PARENT, WRAP_CONTENT)
         }
+    }
+
+    protected fun LinearLayout.field(label: String, type: Int, value: String = ""): EditText {
+        val id = View.generateViewId()
+        line(label, 14f).labelFor = id
+        return EditText(this@OliveActivity).also {
+            it.id = id
+            it.inputType = type
+            it.setText(value)
+            it.setTextColor(mainText)
+            it.textSize = 16f
+            it.background = shape(inner, 16)
+            it.setPadding(dp(14), dp(12), dp(14), dp(12))
+            it.minimumHeight = dp(48)
+            addView(it, MATCH_PARENT, WRAP_CONTENT)
+        }
+    }
+
+    /** Content of the dialog screens opened from the capsule. */
+    protected fun show(block: LinearLayout.() -> Unit) {
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+            block()
+        }
+        window.setBackgroundDrawable(shape(surface, 28))
+        setContentView(ScrollView(this).apply { addView(list) })
+        window.setLayout(MATCH_PARENT, WRAP_CONTENT)
+    }
+}
+
+class MainActivity : OliveActivity() {
+    private lateinit var scroll: ScrollView
+    private lateinit var master: Switch
+    private lateinit var signal: Switch
+    private lateinit var access: Button
+    private lateinit var music: Button
+    private val displays = mutableMapOf<String, (LiveItem?) -> Unit>()
+    private val refresh = Runnable { updateClocks() }
+    private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "timer" || key == "watch") updateClocks()
     }
 
     private fun LinearLayout.clock(kind: String) = card {
@@ -149,6 +186,10 @@ class MainActivity : Activity() {
             } else Clocks.startWatch(this@MainActivity)
         }
         val reset = actions.button("Скинути") { Clocks.action(this@MainActivity, kind, "reset") }
+        if (timer) signal = toggle("Сигнал після завершення", "signal", false) { on ->
+            if (on) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
+            Alarm.sync(this@MainActivity)
+        }
         displays[kind] = { item ->
             inputs.visibility = if (item == null && timer) View.VISIBLE else View.GONE
             readout.visibility = if (item == null && timer) View.GONE else View.VISIBLE
@@ -169,6 +210,46 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun LinearLayout.plugs() = card {
+        line("Розетки Shelly", 20f, mainText)
+        val input = field("Кожна з нового рядка: Назва = 192.168.0.10",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, prefs.getString("plugs", null).orEmpty())
+        line("Працюють у домашній мережі без пароля на пристрої.")
+        button("Зберегти") {
+            val lines = input.text.toString().lines().filter { it.isNotBlank() }
+            val wrong = lines.firstOrNull { Shelly.parse(it) == null }
+            if (wrong != null) input.error = "Перевір рядок: $wrong"
+            else {
+                input.error = null
+                prefs.edit().putString("plugs", lines.joinToString("\n")).apply()
+                Toast.makeText(this@MainActivity, "Збережено", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun LinearLayout.grid() = card {
+        line("Графік відключень", 20f, mainText)
+        val source = field("Адреса сайту графіка", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            prefs.getString("gridSource", null).orEmpty())
+        val queue = field("Черга, наприклад 1.1", InputType.TYPE_CLASS_TEXT, prefs.getString("gridQueue", null).orEmpty())
+        val status = line(if (Grid.configured(this@MainActivity)) Grid.today(this@MainActivity) else "Не налаштовано")
+        button("Зберегти й перевірити") {
+            val address = source.text.toString().trim()
+            if (address.isNotEmpty() && Grid.origin(address) == null) {
+                source.error = "Потрібна адреса https://…"
+                return@button
+            }
+            source.error = null
+            prefs.edit().putString("gridSource", address).putString("gridQueue", queue.text.toString().trim()).apply()
+            if (!Grid.configured(this@MainActivity)) { status.text = "Не налаштовано"; return@button }
+            status.text = "Завантаження…"
+            Grid.refresh(this@MainActivity, force = true) { ok ->
+                status.text = if (ok) Grid.today(this@MainActivity) else "Немає даних. Перевір адресу, чергу та інтернет."
+            }
+        }
+    }
+
     private fun updateClocks() {
         scroll.removeCallbacks(refresh)
         val items = Clocks.items(this)
@@ -181,7 +262,7 @@ class MainActivity : Activity() {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(18), dp(16), dp(28))
-            line("PIXEL CAPSULE    /    0.6", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.7", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)
@@ -196,16 +277,22 @@ class MainActivity : Activity() {
                 line("Події", 20f, mainText)
                 toggle("Заряджання", "power", true)
                 toggle("Аудіопристрої", "audio", true)
+                toggle("Android Auto", "car", true)
                 line("YouTube Music", 20f, mainText)
-                line("Доступ до сповіщень потрібен лише для керування музикою. Тексти повідомлень не зберігаються.")
+                line("Telegram", 20f, mainText)
+                toggle("Показувати повідомлення", "telegram", false)
+                line("Доступ до сповіщень потрібен для музики й Telegram. Повідомлення з беззвучних каналів і під час «Не турбувати» не показуються. Тексти не зберігаються.")
                 music = button("Доступ до сповіщень") {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
             }
+            plugs()
+            grid()
             card {
+                button("Швидкі дії") { startActivity(Intent(this@MainActivity, QuickActivity::class.java)) }
                 line("Жести", 20f, mainText)
-                line("Торкнися капсули, щоб розгорнути її. Проведи вліво або вправо для зміни активності, угору — для згортання. Утримуй музичну капсулу, щоб відкрити налаштування.")
-                line("Таймер працює без звуку. Після перезавантаження телефона обидва відліки скидаються.")
+                line("Торкнися капсули, щоб розгорнути її. Проведи вліво або вправо для зміни активності, угору — для згортання. Утримуй капсулу, щоб відкрити швидкі дії.")
+                line("Після перезавантаження телефона обидва відліки скидаються.")
                 button("Відкрити демо") { startActivity(Intent(this@MainActivity, DemoActivity::class.java)) }
             }
         }
@@ -229,8 +316,18 @@ class MainActivity : Activity() {
         master.isEnabled = overlay || master.isChecked
         access.text = if (overlay) "✓ Спеціальні можливості" else "Увімкнути доступ"
         music.text = if (mediaGranted()) "✓ Доступ до сповіщень" else "Доступ до сповіщень"
+        if (signal.isChecked && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) signal.isChecked = false
         prefs.registerOnSharedPreferenceChangeListener(changed)
         updateClocks()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (results.firstOrNull() == PackageManager.PERMISSION_DENIED) {
+            signal.isChecked = false
+            Toast.makeText(this, "Для сигналу дозволь сповіщення Pixel Capsule", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onPause() {

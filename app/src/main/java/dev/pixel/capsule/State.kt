@@ -99,16 +99,23 @@ fun overlayChange(allowed: Boolean, playing: Boolean, attached: Boolean, exiting
 
 data class LiveItem(
     val kind: String, val title: String, val value: String,
-    val running: Boolean = false, val finished: Boolean = false
+    val running: Boolean = false, val finished: Boolean = false,
+    val short: String = value, val action: String? = null
 )
 
 object Activities {
-    fun ordered(clocks: List<LiveItem>, events: List<LiveItem>, music: Boolean) = buildList {
+    fun ordered(clocks: List<LiveItem>, events: List<LiveItem>, music: Boolean,
+                grid: LiveItem? = null) = buildList {
         addAll(clocks.filter { it.finished })
         addAll(events)
         addAll(clocks.filterNot { it.finished }.sortedBy { it.kind != "timer" })
         if (music) add(LiveItem("music", "YouTube Music", ""))
+        if (grid != null && events.none { it.kind == grid.kind }) add(grid)
     }
+
+    // A fresh event wins briefly, even over a finished timer nobody has reset yet.
+    fun current(items: List<LiveItem>, events: List<LiveItem>, fresh: Boolean, pinned: String?): LiveItem? =
+        events.firstOrNull().takeIf { fresh } ?: items.firstOrNull { it.kind == pinned } ?: items.firstOrNull()
 
     fun cycle(items: List<LiveItem>, current: String): String? {
         if (items.isEmpty()) return null

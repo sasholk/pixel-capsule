@@ -9,6 +9,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.content.Intent
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -42,6 +47,15 @@ class ActivityPanel(
     private val olive = 0xffd6e5a8.toInt()
     private val surface = 0xff282d20.toInt()
     private var current: LiveItem? = null
+    private var body: StaticLayout? = null
+    private var sender = ""
+    private val hold = Runnable {
+        if (!tracking) return@Runnable
+        tracking = false
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        collapse()
+        context.startActivity(Intent(context, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
     private var multiple = false
     private var progress = 0f
     private var animator: ValueAnimator? = null
@@ -56,6 +70,7 @@ class ActivityPanel(
 
     fun bind(item: LiveItem, count: Int) {
         if (current?.kind != item.kind || current?.finished != item.finished) tracking = false
+        if (current != item) body = null
         current = item
         multiple = count > 1
         contentDescription = "${item.title}, ${item.value}"
@@ -71,8 +86,10 @@ class ActivityPanel(
     fun clear() {
         stopMotion()
         current = null
+        body = null
         contentDescription = null
         tracking = false
+        removeCallbacks(hold)
         open = false
         progress = 0f
         invalidate()
@@ -115,16 +132,15 @@ class ActivityPanel(
     }
 
     private val LiveItem.clock get() = kind == "timer" || kind == "watch"
-    private val LiveItem.twoButtons get() = clock && !finished
+    private val LiveItem.twoButtons get() = if (clock) !finished else action != null
 
     private fun buttonAt(x: Float, y: Float, item: LiveItem): String? {
         val w = width / dp
         if (!open || animating || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
-            !item.clock -> "dismiss"
-            item.finished -> "reset"
-            x/dp < w/2 - 4 -> "toggle"
-            x/dp > w/2 + 4 -> "reset"
+            !item.twoButtons -> if (item.clock) "reset" else "dismiss"
+            x/dp < w/2 - 4 -> if (item.clock) "toggle" else "act"
+            x/dp > w/2 + 4 -> if (item.clock) "reset" else "dismiss"
             else -> null
         }
     }
@@ -139,6 +155,7 @@ class ActivityPanel(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val item = current ?: return false
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) removeCallbacks(hold)
         when (event.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
                 tracking = false
@@ -148,7 +165,10 @@ class ActivityPanel(
                 tracking = true
                 startX = event.x
                 startY = event.y
+                postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
+            MotionEvent.ACTION_MOVE ->
+                if (max(abs(event.x-startX), abs(event.y-startY)) > slop) removeCallbacks(hold)
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
@@ -193,6 +213,25 @@ class ActivityPanel(
                 drawRoundRect(-9f,0f,-5f,8f,2f,2f,ink)
                 drawRoundRect(5f,0f,9f,8f,2f,2f,ink)
             }
+            "message" -> {
+                drawRoundRect(-9f,-8f,9f,5f,4f,4f,ink)
+                drawLine(-4f,5f,-6f,10f,ink)
+                drawLine(-6f,10f,1f,5f,ink)
+            }
+            "car" -> {
+                drawRoundRect(-9f,-1f,9f,6f,2.5f,2.5f,ink)
+                drawLine(-7f,-1f,-4.5f,-7f,ink)
+                drawLine(-4.5f,-7f,4.5f,-7f,ink)
+                drawLine(4.5f,-7f,7f,-1f,ink)
+                drawLine(-6f,6f,-6f,9f,ink)
+                drawLine(6f,6f,6f,9f,ink)
+            }
+            "grid" -> {
+                drawLine(-4f,-10f,-4f,-5f,ink)
+                drawLine(4f,-10f,4f,-5f,ink)
+                drawRoundRect(-7f,-5f,7f,4f,3f,3f,ink)
+                drawLine(0f,4f,0f,10f,ink)
+            }
             else -> {
                 drawCircle(0f,1f,8f,ink)
                 if (item.kind == "watch") {
@@ -232,7 +271,28 @@ class ActivityPanel(
         label(text,(left+right)/2,136f,15f,right-left-22,if (primary) Color.BLACK else olive,true)
     }
 
+    private fun Canvas.message(item: LiveItem, w: Float) {
+        val text = body ?: run {
+            sender = TextUtils.ellipsize(item.title, TextPaint().apply {
+                typeface = Typeface.DEFAULT_BOLD; textSize = 16f }, w-48, TextUtils.TruncateAt.END).toString()
+            StaticLayout.Builder.obtain(item.value, 0, item.value.length,
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f; color = Color.WHITE }, (w-48).toInt())
+            .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).build().also { body = it }
+        }
+        label(sender,24f,34f,16f,w-48,olive)
+        save()
+        translate(24f,46f)
+        text.draw(this)
+        restore()
+        if (item.action != null) {
+            button(16f,w/2-4,item.action,true)
+            button(w/2+4,w-16,"Закрити",false)
+        } else button(16f,w-16,"Закрити",true)
+    }
+
     private fun Canvas.details(item: LiveItem, w: Float) {
+        if (item.kind == "message") return message(item, w)
         val mid = w/2
         val title = if (item.finished) "Час вийшов" else item.title
         label(title,24f,34f,16f,w-126,olive)
@@ -272,8 +332,7 @@ class ActivityPanel(
         }
         val reveal = PanelMotion.detailsAlpha(progress)
         if (reveal < 255) {
-            val value = if (item.kind == "audio") "BT" else item.value
-            label(value,mid+44,cy+5,14f,46f,Color.argb(255-reveal,214,229,168),true)
+            label(item.short,mid+44,cy+5,14f,46f,Color.argb(255-reveal,214,229,168),true)
         }
         if (reveal > 0) {
             // Fit the whole control group inside the moving panel, including rounded corners.

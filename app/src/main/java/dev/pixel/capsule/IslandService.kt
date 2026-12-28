@@ -32,6 +32,9 @@ class IslandService : AccessibilityService() {
     private var pinned: String? = null
     private var prioritizeFlash = false
     private var completed = false
+    private var message: Message? = null
+    private var outage: Outage? = null
+    private var hiddenOutage: Outage? = null
     private var choices = emptyList<LiveItem>()
     private var awake = true
     private val music by lazy { Music(this, ::show, ::musicStopped) }
@@ -51,7 +54,10 @@ class IslandService : AccessibilityService() {
     private val changes = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "timer", "watch" -> render()
-            "power", "audio" -> { events.remove(key); render() }
+            "power", "audio", "car" -> { events.remove(key); render() }
+            "telegram" -> dropMessage()
+            "gridCache" -> render()
+            "signal", "plugs" -> {}
             else -> sync()
         }
     }
@@ -71,7 +77,11 @@ class IslandService : AccessibilityService() {
             }, RECEIVER_NOT_EXPORTED)
             prefs.registerOnSharedPreferenceChangeListener(changes)
             SessionAccess.refresh = ::sync
-            SessionAccess.disconnected = { music.stop() }
+            SessionAccess.disconnected = { dropMessage(); music.stop() }
+            SessionAccess.posted = ::receive
+            SessionAccess.removed = { key ->
+                if (message?.key == key && !readingMessage()) dropMessage()
+            }
             bound = true
         }
         sync()
@@ -114,10 +124,43 @@ class IslandService : AccessibilityService() {
     private fun connection(kind: String, item: LiveItem?) {
         if (item == null) events.remove(kind)
         else if (allowed() && prefs.getBoolean(kind, true)) {
-            prioritizeFlash = true
-            events[kind] = item to (SystemClock.elapsedRealtime() + 4500L)
+            flash(item, 4500L)
         }
         render()
+    }
+
+    private fun readingMessage() = panelAttached && panel.open && selected == "message"
+
+    private fun flash(item: LiveItem, ms: Long) {
+        if (readingMessage()) return
+        prioritizeFlash = true
+        events[item.kind] = item to (SystemClock.elapsedRealtime() + ms)
+    }
+
+    private fun receive(next: Message) {
+        // Never swap the chat under an open card or reply: the text must go where the user is looking.
+        if (!allowed() || readingMessage() || ReplyActivity.active) return
+        message = next
+        flash(next.item, 5000L)
+        render()
+    }
+
+    private fun dropMessage() {
+        message = null
+        events.remove("message")
+        render()
+    }
+
+    private fun gridItem(): LiveItem? {
+        if (!Grid.configured(this)) return null
+        Grid.refresh(this)
+        val (next, item) = Grid.current(this) ?: run { outage = null; return null }
+        if (next == hiddenOutage) return null
+        if (next != outage) {
+            outage = next
+            flash(item, 4500L)
+        }
+        return item
     }
 
     private fun cycle() {
@@ -128,7 +171,13 @@ class IslandService : AccessibilityService() {
     }
 
     private fun act(command: String) {
-        if (command == "dismiss") {
+        if (command == "act") {
+            ReplyActivity.pending = message ?: return
+            startActivity(Intent(this, ReplyActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            dropMessage()
+        } else if (command == "dismiss") {
+            if (selected == "grid") hiddenOutage = outage
             events.remove(selected)
             render()
         } else Clocks.action(this, selected, command)
@@ -147,6 +196,7 @@ class IslandService : AccessibilityService() {
         if (!allowed()) {
             choices = emptyList()
             events.clear()
+            message = null
             selected = ""
             pinned = null
             clearPanel()
@@ -154,21 +204,30 @@ class IslandService : AccessibilityService() {
             return
         }
         val now = SystemClock.elapsedRealtime()
+        // A card the user opened stays until it is closed.
+        if (panelAttached && panel.open) events[selected]?.let {
+            events[selected] = it.first to maxOf(it.second, now + 4500L)
+        }
         events.entries.removeAll { it.value.second <= now }
+        if ("message" !in events) message = null
+        val grid = gridItem()
         val clocks = Clocks.items(this)
         val done = clocks.any { it.finished }
         val justFinished = done && !completed
-        if (justFinished) pinned = null
+        if (justFinished) {
+            pinned = null
+            prioritizeFlash = false
+        }
         completed = done
         val flashes = events.values.sortedByDescending { it.second }.map { it.first }
-        choices = Activities.ordered(clocks, flashes, controller != null)
-        val nextTick = if (clocks.any { it.running }) 1000L else Long.MAX_VALUE
+        choices = Activities.ordered(clocks, flashes, controller != null, grid)
+        val nextTick = if (clocks.any { it.running }) 1000L
+            else if (Grid.configured(this)) 30_000L else Long.MAX_VALUE
         val delay = minOf(nextTick, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
         if (delay != Long.MAX_VALUE) handler.postDelayed(tick, delay)
         if (choices.none { it.kind == pinned }) pinned = null
         if (flashes.isEmpty()) prioritizeFlash = false
-        val current = if (prioritizeFlash) choices.firstOrNull()
-            else choices.firstOrNull { it.kind == pinned } ?: choices.firstOrNull()
+        val current = Activities.current(choices, flashes, prioritizeFlash, pinned)
         val changed = selected != current?.kind
         selected = current?.kind.orEmpty()
         if (current == null || current.kind == "music") {
@@ -295,6 +354,8 @@ class IslandService : AccessibilityService() {
         bound=false
         SessionAccess.refresh=null
         SessionAccess.disconnected=null
+        SessionAccess.posted=null
+        SessionAccess.removed=null
         prefs.unregisterOnSharedPreferenceChangeListener(changes)
         connections.stop()
         unregisterReceiver(screen)

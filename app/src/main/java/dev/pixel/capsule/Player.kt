@@ -278,7 +278,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             if(session==null) return
             expand(false)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(Intent(context,QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     })
     var cycle: (() -> Unit)? = null

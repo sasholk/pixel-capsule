@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 
 // Observe new output routes only. No scanning, Bluetooth identifiers or device names.
 class Connections(private val context: Context, private val changed: (String, LiveItem?) -> Unit) {
@@ -14,6 +15,7 @@ class Connections(private val context: Context, private val changed: (String, Li
     private var listening = false
     private var plugged: Boolean? = null
     private var routes = emptySet<Int>()
+    private var driving: Boolean? = null
 
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
@@ -53,8 +55,29 @@ class Connections(private val context: Context, private val changed: (String, Li
         val old = routes
         routes = next
         if (old.isEmpty() && next.isNotEmpty()) {
-            changed("audio", LiveItem("audio", "Аудіо підключено", "Bluetooth"))
+            changed("audio", LiveItem("audio", "Аудіо підключено", "Bluetooth", short = "BT"))
         } else if (old.isNotEmpty() && next.isEmpty()) changed("audio", null)
+    }
+
+    // The provider and broadcast are the public Android Auto contract used by androidx.car.app.
+    private val car = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) = queryCar()
+    }
+
+    private fun queryCar() = Net.run({
+        context.contentResolver.query(Uri.parse("content://androidx.car.app.connection"),
+            arrayOf("CarConnectionState"), null, null, null)?.use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        } ?: 0
+    }) { result -> carState(result.getOrDefault(0) != 0) }
+
+    internal fun carState(next: Boolean) {
+        if (!listening) return
+        val previous = driving
+        driving = next
+        if (previous == false && next) {
+            changed("car", LiveItem("car", "Авто підключено", "Android Auto", short = "Авто"))
+        } else if (previous == true && !next) changed("car", null)
     }
 
     fun start() {
@@ -63,12 +86,17 @@ class Connections(private val context: Context, private val changed: (String, Li
         context.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
         routes = outputs()
         manager?.registerAudioDeviceCallback(audio, Handler(Looper.getMainLooper()))
+        context.registerReceiver(car, IntentFilter("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"),
+            Context.RECEIVER_EXPORTED)
+        queryCar()
     }
 
     fun stop() {
         if (!listening) return
         listening = false
         context.unregisterReceiver(battery)
+        context.unregisterReceiver(car)
+        driving = null
         manager?.unregisterAudioDeviceCallback(audio)
         plugged = null
         routes = emptySet()

@@ -1,5 +1,6 @@
 package dev.pixel.capsule
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaController
@@ -8,14 +9,25 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 
-// No notification callbacks. The user grants this component access to active media sessions.
+// Media sessions, plus Telegram messages when the user turns them on. Everything else is dropped.
 class SessionAccess : NotificationListenerService() {
     override fun onListenerConnected() { refresh?.invoke() }
     override fun onListenerDisconnected() { disconnected?.invoke() }
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankings: RankingMap) {
+        val show = posted ?: return
+        val rank = Ranking()
+        if (rankings.getRanking(sbn.key, rank) && (!rank.matchesInterruptionFilter() ||
+                rank.importance < NotificationManager.IMPORTANCE_DEFAULT)) return
+        if (prefs.getBoolean("telegram", false)) Messages.read(sbn)?.takeIf { Messages.fresh(it) }?.let(show)
+    }
+    override fun onNotificationRemoved(sbn: StatusBarNotification) { removed?.invoke(sbn.key) }
     companion object {
         var refresh: (() -> Unit)? = null
         var disconnected: (() -> Unit)? = null
+        var posted: ((Message) -> Unit)? = null
+        var removed: ((String) -> Unit)? = null
     }
 }
 

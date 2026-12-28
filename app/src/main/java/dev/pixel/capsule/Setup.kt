@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         val overlay = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.split(':')?.any { ComponentName.unflattenFromString(it)==service } == true
         line("Pixel Capsule",32f)
-        line("0.3   /   YouTube Music",20f)
+        line("0.4   /   YouTube Music",20f)
         line("1. Доступ до сповіщень дає Android змогу показати активні медіасесії. Капсула використовує лише YouTube Music, не зберігає повідомлень і не передає дані в мережу.")
         action(if(granted) "✓ Доступ до сповіщень" else "Відкрити доступ до сповіщень") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

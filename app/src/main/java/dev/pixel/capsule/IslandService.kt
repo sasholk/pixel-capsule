@@ -47,10 +47,17 @@ class IslandService : AccessibilityService() {
         sync()
     }
 
+    // SystemUI advertises this action while its panel is open. Never invoke it.
+    private fun shadeOpen() = systemActions.any { it.id == GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE }
+
+    override fun onSystemActionsChanged() {
+        if (bound) sync()
+    }
+
     private fun allowed() = bound && LivePolicy.visible(
         prefs.getBoolean("enabled",false),getSystemService(PowerManager::class.java)!!.isInteractive,
         getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked,
-        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,mediaGranted())
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,mediaGranted(),shadeOpen())
 
     private fun sync() { if(allowed()) music.start() else music.stop() }
 

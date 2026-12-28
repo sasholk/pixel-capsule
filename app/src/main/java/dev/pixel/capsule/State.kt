@@ -45,7 +45,8 @@ class State {
 object LivePolicy {
     const val YTM = "com.google.android.apps.youtube.music"
     fun visible(enabled: Boolean, interactive: Boolean, locked: Boolean, portrait: Boolean,
-                hasMusic: Boolean) = enabled && interactive && !locked && portrait && hasMusic
+                hasMusic: Boolean, shadeOpen: Boolean) =
+        enabled && interactive && !locked && portrait && hasMusic && !shadeOpen
 
     fun position(base: Long, updated: Long, now: Long, speed: Float, duration: Long): Long {
         if (base < 0 || duration <= 0) return 0

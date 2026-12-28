@@ -95,7 +95,7 @@ class PlayerRenderTest {
             track(Color.BLUE)
             val first = checkNotNull(fade())
             check(first.duration == 150L && render() == red)
-            first.currentFraction = .5f
+            first.setCurrentFraction(.5f)
             val mixed = render()
             check(Color.red(mixed.first) in 120..135 && Color.blue(mixed.first) in 120..135)
             check(mixed.second != red.second)
@@ -111,7 +111,7 @@ class PlayerRenderTest {
             val olive = 0xffd6e5a8.toInt()
             check(render() == (olive to olive))
             track(Color.RED)
-            checkNotNull(fade()).currentFraction = .5f
+            checkNotNull(fade()).setCurrentFraction(.5f)
             player.clear()
             check(fade() == null && render().first == Color.TRANSPARENT)
         } finally {

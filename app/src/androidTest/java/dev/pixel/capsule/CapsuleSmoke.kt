@@ -49,11 +49,33 @@ class CapsuleSmoke : Instrumentation() {
         events.add("$command $output")
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, expanded: Boolean? = null) {
         val shot = checkNotNull(automation.takeScreenshot())
         try {
             File(report, "$name.png").outputStream().use { check(shot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            if (expanded != null) verifyArtwork(shot, expanded)
         } finally { shot.recycle() }
+    }
+
+    // Verify composited pixels, since an attached View can still be invisible or clipped.
+    private fun verifyArtwork(shot: Bitmap, expanded: Boolean) {
+        val xy = IntArray(2)
+        runOnMainSync {
+            val p = checkNotNull(player())
+            p.getLocationOnScreen(xy)
+            val density = p.resources.displayMetrics.density
+            xy[0] += if (expanded) (51 * density).toInt() else p.width / 2 - (49 * density).toInt()
+            xy[1] += if (expanded) p.topBar + (53 * density).toInt() else p.topBar / 2
+        }
+        val pixels = if (shot.config == Bitmap.Config.HARDWARE)
+            checkNotNull(shot.copy(Bitmap.Config.ARGB_8888, false)) else shot
+        try {
+            val color = pixels.getPixel(xy[0], xy[1])
+            val expected = 0xffad582b.toInt()
+            check(listOf(0, 8, 16).all { shift ->
+                kotlin.math.abs(((color shr shift) and 255) - ((expected shr shift) and 255)) <= 12
+            }) { "Missing fixture artwork at ${xy.toList()}, got ${color.toUInt().toString(16)}" }
+        } finally { if (pixels !== shot) pixels.recycle() }
     }
 
     private fun player(): Player? = WindowInspector.getGlobalWindowViews()
@@ -81,7 +103,7 @@ class CapsuleSmoke : Instrumentation() {
             if (!matches) since = 0L else if (since == 0L) since = now
             if (since != 0L && now - since >= 500) {
                 events.add("$name $last stable at ${now - started}ms")
-                capture(name)
+                capture(name, expanded)
                 return
             }
             SystemClock.sleep(40)
@@ -136,7 +158,7 @@ class CapsuleSmoke : Instrumentation() {
         expect("02-expanded", true)
         runOnMainSync { checkNotNull(player()).viewTreeObserver.removeOnDrawListener(frames) }
         File(report, "opening-draws-ns.txt").writeText(draws.joinToString("\n"))
-        check(draws.isNotEmpty()) { "Opening animation was never drawn. Enable animator scale." }
+        check(draws.size >= 2) { "Fewer than two opening frames. Enable animator scale." }
         tap(pause = true)
         expect("03-paused", null)
         playback(true)
@@ -157,7 +179,9 @@ class CapsuleSmoke : Instrumentation() {
         runOnMainSync {
             val p = checkNotNull(player())
             p.expand(true)
-            p.postOnAnimation { p.postOnAnimation { p.expand(false) } }
+            check(p.open && p.animating) { "Opening never started" }
+            // Reverse on the next animation pulse, without waiting for the full animation.
+            p.postOnAnimation { p.expand(false) }
         }
         expect("11-interrupted", false)
         session.isActive = false

@@ -62,6 +62,65 @@ class PlayerRenderTest {
         }
     }
 
+    @Test fun albumTransitionAndInterruption() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = MediaSession(context, "AlbumFixture")
+        val controller = session.controller
+        val fixture = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowMediaController>(controller)
+        fixture.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING,
+            42000L, 1f).setActions(PlaybackState.ACTION_PAUSE).build())
+        val player = Player(context) {}
+        val image = Bitmap.createBitmap(776, 448, Bitmap.Config.ARGB_8888)
+        val field = Player::class.java.getDeclaredField("coverAnimator").apply { isAccessible = true }
+        fun fade() = field.get(player) as? android.animation.ValueAnimator
+        fun track(color: Int?) {
+            val data = MediaMetadata.Builder()
+            if (color != null) data.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
+                Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(color) })
+            fixture.setMetadata(data.build())
+            player.bind(controller)
+        }
+        fun render(): Pair<Int, Int> {
+            image.eraseColor(Color.TRANSPARENT)
+            player.draw(Canvas(image))
+            return image.getPixel(102, 202) to image.getPixel(388, 394)
+        }
+        try {
+            player.topBar = 96
+            player.layout(0, 0, 776, 448)
+            Player::class.java.getDeclaredField("zoom").apply { isAccessible = true }.setFloat(player, 1f)
+            track(Color.RED)
+            val red = render()
+            check(red.first == Color.RED && Color.red(red.second) > Color.blue(red.second))
+            track(Color.BLUE)
+            val first = checkNotNull(fade())
+            check(first.duration == 150L && render() == red)
+            first.currentFraction = .5f
+            val mixed = render()
+            check(Color.red(mixed.first) in 120..135 && Color.blue(mixed.first) in 120..135)
+            check(mixed.second != red.second)
+            track(Color.BLUE) // Another parcel of identical artwork must not restart the fade.
+            check(fade() === first && render() == mixed)
+            track(Color.GREEN)
+            check(render() == mixed) { "Track interruption jumped to an endpoint" }
+            checkNotNull(fade()).end()
+            val green = render()
+            check(green.first == Color.GREEN && Color.green(green.second) > Color.red(green.second))
+            track(null)
+            checkNotNull(fade()).end()
+            val olive = 0xffd6e5a8.toInt()
+            check(render() == (olive to olive))
+            track(Color.RED)
+            checkNotNull(fade()).currentFraction = .5f
+            player.clear()
+            check(fade() == null && render().first == Color.TRANSPARENT)
+        } finally {
+            player.clear()
+            session.release()
+            image.recycle()
+        }
+    }
+
     @Test fun renderedSequence() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "RenderFixture")

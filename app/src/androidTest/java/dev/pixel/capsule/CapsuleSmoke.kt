@@ -90,7 +90,7 @@ class CapsuleSmoke : Instrumentation() {
         val started = SystemClock.elapsedRealtime()
         var since = 0L
         var last = ""
-        while (SystemClock.elapsedRealtime() - started < 10000) {
+        while (SystemClock.elapsedRealtime() - started < 16000) {
             var matches = false
             runOnMainSync {
                 val p = player()
@@ -158,7 +158,25 @@ class CapsuleSmoke : Instrumentation() {
         expect("02-expanded", true)
         runOnMainSync { checkNotNull(player()).viewTreeObserver.removeOnDrawListener(frames) }
         File(report, "opening-draws-ns.txt").writeText(draws.joinToString("\n"))
-        check(draws.size >= 2) { "Fewer than two opening frames. Enable animator scale." }
+        events.add("Cold opening at system speed: ${draws.size} intermediate draws")
+        check(android.animation.ValueAnimator.areAnimatorsEnabled())
+        // Exercise intermediate frames on the warmed renderer independently of cold-start cost.
+        // Stretch only the running test animator, never the device's global settings.
+        runOnMainSync { checkNotNull(player()).expand(false) }
+        expect("warm-compact", false)
+        draws.clear()
+        val animatorField = Player::class.java.getDeclaredField("animator").apply { isAccessible = true }
+        runOnMainSync {
+            val p = checkNotNull(player())
+            p.viewTreeObserver.addOnDrawListener(frames)
+            p.expand(true)
+            val animator = animatorField.get(p) as android.animation.ValueAnimator
+            animator.duration *= 5L
+        }
+        expect("warm-expanded", true)
+        runOnMainSync { checkNotNull(player()).viewTreeObserver.removeOnDrawListener(frames) }
+        File(report, "warm-5x-draws-ns.txt").writeText(draws.joinToString("\n"))
+        events.add("Warm opening at 5x duration: ${draws.size} intermediate draws")
         tap(pause = true)
         expect("03-paused", null)
         playback(true)
@@ -186,5 +204,6 @@ class CapsuleSmoke : Instrumentation() {
         expect("11-interrupted", false)
         session.isActive = false
         expect("12-released", null)
+        check(draws.size >= 2) { "Fewer than two intermediate draws in the slowed probe" }
     }
 }

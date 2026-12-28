@@ -1,0 +1,166 @@
+package dev.pixel.capsule
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.app.UiAutomation
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.*
+import android.view.inspector.WindowInspector
+import java.io.File
+
+/** Executed by scripts/emulator-smoke.sh on a disposable emulator. No audio or network. */
+class CapsuleSmoke : Instrumentation() {
+    private val automation by lazy { getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES) }
+    private val report by lazy { File(targetContext.filesDir, "smoke").apply { mkdirs() } }
+    private val session by lazy { MediaSession(targetContext, "CapsuleSmoke") }
+    private val events = mutableListOf<String>()
+    private var step = "setup"
+
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    override fun onStart() {
+        val result = Bundle()
+        var code = Activity.RESULT_CANCELED
+        try {
+            exercise()
+            result.putString("capsule", "PASS")
+            code = Activity.RESULT_OK
+        } catch (error: Throwable) {
+            result.putString("capsule", "FAIL at $step: $error")
+            events.add(error.stackTraceToString())
+            runCatching { capture("failure") }
+        } finally {
+            runCatching { session.release() }
+            Music.allowTestSession = false
+            File(report, "events.txt").writeText(events.joinToString("\n"))
+            finish(code, result)
+        }
+    }
+
+    private fun shell(command: String) {
+        val fd = automation.executeShellCommand(command)
+        val output = ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+        events.add("$command $output")
+    }
+
+    private fun capture(name: String) {
+        val shot = checkNotNull(automation.takeScreenshot())
+        try {
+            File(report, "$name.png").outputStream().use { check(shot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { shot.recycle() }
+    }
+
+    private fun player(): Player? = WindowInspector.getGlobalWindowViews()
+        .filterIsInstance<Player>().filter { it.isAttachedToWindow }.let {
+            check(it.size <= 1) { "Duplicate overlays" }
+            it.singleOrNull()
+        }
+
+    // Poll the actual WindowManager roots on the UI thread. Reject transient success.
+    private fun expect(name: String, expanded: Boolean?) {
+        step = name
+        val started = SystemClock.elapsedRealtime()
+        var since = 0L
+        var last = ""
+        while (SystemClock.elapsedRealtime() - started < 10000) {
+            var matches = false
+            runOnMainSync {
+                val p = player()
+                last = p?.let { "${it.width}x${it.height} open=${it.open} animating=${it.animating}" } ?: "hidden"
+                matches = if (expanded == null) p == null else p != null && p.isShown &&
+                    p.width > 0 && p.topBar > 0 && !p.animating && p.open == expanded &&
+                    (if (expanded) p.height > p.topBar else p.height == p.topBar)
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (!matches) since = 0L else if (since == 0L) since = now
+            if (since != 0L && now - since >= 500) {
+                events.add("$name $last stable at ${now - started}ms")
+                capture(name)
+                return
+            }
+            SystemClock.sleep(40)
+        }
+        error("$name expected expanded=$expanded, got $last")
+    }
+
+    private fun playback(playing: Boolean) {
+        val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        session.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE)
+            .setState(state, 42000L, if (playing) 1f else 0f).build())
+    }
+
+    private fun tap(pause: Boolean = false) {
+        var point = ""
+        runOnMainSync {
+            val p = checkNotNull(player())
+            val loc = IntArray(2)
+            p.getLocationOnScreen(loc)
+            val y = if (pause) p.topBar + (135 * p.resources.displayMetrics.density).toInt() else p.topBar / 2
+            point = "${loc[0] + p.width / 2} ${loc[1] + y}"
+        }
+        shell("input tap $point")
+    }
+
+    private fun exercise() {
+        val pkg = targetContext.packageName
+        Music.allowTestSession = true
+        targetContext.prefs.edit().putBoolean("enabled", true).commit()
+        shell("cmd notification allow_listener $pkg/$pkg.SessionAccess")
+        shell("settings put secure enabled_accessibility_services $pkg/$pkg.IslandService")
+        shell("settings put secure accessibility_enabled 1")
+        session.setCallback(object : MediaSession.Callback() {
+            override fun onPause() = playback(false)
+        }, Handler(Looper.getMainLooper()))
+        session.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, "Ранковий тест • Довга назва для перевірки")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Pixel Capsule")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, 180000L)
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                .apply { eraseColor(0xffad582b.toInt()) }).build())
+        playback(true)
+        session.isActive = true
+        expect("01-compact", false)
+        val draws = mutableListOf<Long>()
+        val frames = android.view.ViewTreeObserver.OnDrawListener {
+            if (player()?.animating == true) draws.add(SystemClock.elapsedRealtimeNanos())
+        }
+        runOnMainSync { checkNotNull(player()).viewTreeObserver.addOnDrawListener(frames) }
+        tap()
+        expect("02-expanded", true)
+        runOnMainSync { checkNotNull(player()).viewTreeObserver.removeOnDrawListener(frames) }
+        File(report, "opening-draws-ns.txt").writeText(draws.joinToString("\n"))
+        check(draws.isNotEmpty()) { "Opening animation was never drawn. Enable animator scale." }
+        tap(pause = true)
+        expect("03-paused", null)
+        playback(true)
+        expect("04-resumed", false)
+        tap()
+        expect("05-reopened", true)
+        shell("cmd statusbar expand-notifications")
+        expect("06-notifications", null)
+        shell("cmd statusbar collapse")
+        expect("07-restored", false)
+        shell("cmd statusbar expand-settings")
+        expect("08-quick-settings", null)
+        playback(false)
+        shell("cmd statusbar collapse")
+        expect("09-still-paused", null)
+        playback(true)
+        expect("10-resumed", false)
+        runOnMainSync {
+            val p = checkNotNull(player())
+            p.expand(true)
+            p.postOnAnimation { p.postOnAnimation { p.expand(false) } }
+        }
+        expect("11-interrupted", false)
+        session.isActive = false
+        expect("12-released", null)
+    }
+}

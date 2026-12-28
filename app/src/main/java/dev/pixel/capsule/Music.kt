@@ -19,6 +19,17 @@ class SessionAccess : NotificationListenerService() {
 val PlaybackState?.playing: Boolean get() = this?.state == PlaybackState.STATE_PLAYING
 
 class Music(context: Context, val emit: (MediaController?) -> Unit) {
+    // Only same-process instrumentation in a debuggable APK can opt into a local fixture.
+    companion object { @Volatile internal var allowTestSession = false }
+    private val self = context.packageName
+    private val debuggable = context.applicationInfo.flags and
+        android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    private fun source(controller: MediaController): String {
+        val name = controller.packageName
+        return if (debuggable && allowTestSession && name == self) LivePolicy.YTM else name
+    }
+
     private val manager = context.getSystemService(MediaSessionManager::class.java)
     private val access = ComponentName(context, SessionAccess::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -34,14 +45,14 @@ class Music(context: Context, val emit: (MediaController?) -> Unit) {
     private fun render() {
         if (!active) return
         // Keep paused controllers subscribed so playback can resume without a session change.
-        emit(LivePolicy.choose(watched, { it.packageName }) { it.playbackState.playing })
+        emit(LivePolicy.choose(watched, ::source) { it.playbackState.playing })
     }
 
     private fun reload() {
         if (!active) return
         try {
             watched.forEach { it.unregisterCallback(callback) }
-            watched = manager!!.getActiveSessions(access).filter { it.packageName == LivePolicy.YTM }
+            watched = manager!!.getActiveSessions(access).filter { source(it) == LivePolicy.YTM }
             watched.forEach { it.registerCallback(callback, handler) }
             render()
         } catch (_: SecurityException) { stop() }

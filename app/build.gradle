@@ -8,6 +8,7 @@ android {
     defaultConfig {
         minSdk 35
         targetSdk 35
+        testInstrumentationRunner 'dev.pixel.capsule.CapsuleSmoke'
         versionCode 3
         versionName "0.3"
     }

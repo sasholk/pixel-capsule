@@ -82,8 +82,8 @@ class IslandService : AccessibilityService() {
         val w = metrics.bounds.width()
         val lens = if(cut!=null && !cut.isEmpty) cut.centerY() else (24*d).toInt()
         view.topBar = maxOf((48*d).toInt(),lens*2)
-        params.width = if(view.open) w-(24*d).toInt() else minOf((148*d).toInt(),w/2)
-        params.height = view.topBar + if(view.open) (176*d).toInt() else 0
+        params.width = if(view.needsLargeWindow) w-(24*d).toInt() else minOf((148*d).toInt(),w/2)
+        params.height = view.topBar + if(view.needsLargeWindow) (176*d).toInt() else 0
         if(attached) wm.updateViewLayout(view,params)
     }
 

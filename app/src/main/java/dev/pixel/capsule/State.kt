@@ -1,6 +1,6 @@
 package dev.pixel.capsule
 
-import kotlin.math.abs
+import kotlin.math.*
 
 enum class Card(val title: String) {
     MUSIC("Музика"), GYM("Тренування"), MESSAGE("Telegram"), POWER("Заряджання"),
@@ -57,4 +57,28 @@ object LivePolicy {
     fun <T> choose(candidates: List<T>, packageOf: (T) -> String,
                    playing: (T) -> Boolean): T? =
         candidates.firstOrNull { packageOf(it) == YTM && playing(it) }
+}
+
+// Unit-mass step response, normalized at its first stationary point. This keeps the
+// panel inside its window and avoids a clipped overshoot or an early flat tail.
+object PanelMotion {
+    private const val damping = 0.82
+    private val decay = damping / sqrt(1 - damping * damping)
+    private val peak = 1 + exp(-decay * PI)
+    private val fullMs = 1000 * PI / sqrt(480 * (1 - damping * damping))
+
+    fun ease(fraction: Float): Float {
+        if (fraction <= 0f) return 0f
+        if (fraction >= 1f) return 1f
+        val angle = fraction * PI
+        return ((1 - exp(-decay * angle) * (cos(angle) + decay * sin(angle))) / peak).toFloat()
+    }
+
+    fun durationMs(from: Float, to: Float): Long =
+        (fullMs * sqrt(abs(to - from))).roundToLong()
+
+    fun needsLargeWindow(open: Boolean, progress: Float) = open || progress > 0f
+
+    fun detailsAlpha(progress: Float): Int =
+        (255 * ((progress - .34f) / .66f).coerceIn(0f, 1f)).roundToInt()
 }

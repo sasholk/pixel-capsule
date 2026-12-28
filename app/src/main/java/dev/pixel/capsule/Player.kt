@@ -1,5 +1,7 @@
 package dev.pixel.capsule
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
@@ -11,7 +13,6 @@ import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.*
-import android.view.animation.OvershootInterpolator
 import kotlin.math.*
 
 class Player(context:Context, private val resize:()->Unit) : View(context) {
@@ -27,6 +28,14 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     private var cover: Bitmap? = null
     private var zoom = 0f
     private var animator:ValueAnimator? = null
+    val animating get() = animator != null
+    val needsLargeWindow get() = PanelMotion.needsLargeWindow(open, zoom)
+    private val artClip = Path()
+    private val artRect = RectF()
+    private val arrow = Path()
+    private val wave = Path()
+    private var displayTitle = ""
+    private var displayArtist = ""
     var topBar = 0
     var open = false
         private set
@@ -52,30 +61,79 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
                 }
             }
         }
+        prepareLabels()
         invalidate()
+    }
+
+    private fun prepareLabels() {
+        val limit = max(1f, width/d - 120f)
+        ink.typeface = Typeface.DEFAULT_BOLD
+        ink.textSize = 18f
+        displayTitle = TextUtils.ellipsize(title, ink, limit, TextUtils.TruncateAt.END).toString()
+        ink.typeface = Typeface.DEFAULT
+        ink.textSize = 14f
+        displayArtist = TextUtils.ellipsize(artist, ink, limit, TextUtils.TruncateAt.END).toString()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        prepareLabels()
+        wave.rewind()
+        wave.moveTo(0f, 0f)
+        for (i in 1..(w/d - 125f).toInt()) wave.lineTo(i.toFloat(), 3*sin(i/8f))
+    }
+
+    private fun cancelAnimation() {
+        val previous = animator
+        animator = null // cancel() also dispatches onAnimationEnd synchronously.
+        previous?.cancel()
     }
 
     fun clear() {
         session=null; state=null; title=""; artist=""; cover=null; accent=olive
-        animator?.cancel()
+        displayTitle=""; displayArtist=""
+        cancelAnimation()
+        val now = SystemClock.uptimeMillis()
+        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        touch.onTouchEvent(cancel)
+        cancel.recycle()
+        control=false
         open=false; zoom=0f
+        invalidate()
     }
 
     fun expand(value:Boolean) {
         if(session==null || open==value) return
-        animator?.cancel()
+        cancelAnimation()
         open=value
         if(value) resize()
-        animator=ValueAnimator.ofFloat(zoom,if(value) 1f else 0f).apply {
-            duration=if(value) 320L else 190L
-            interpolator=OvershootInterpolator(.75f)
+        val target = if(value) 1f else 0f
+        val ms = PanelMotion.durationMs(zoom, target)
+        if (ms == 0L || !ValueAnimator.areAnimatorsEnabled()) {
+            zoom = target
+            if (!value) resize()
+            invalidate()
+            return
+        }
+        val next = ValueAnimator.ofFloat(zoom, target).apply {
+            duration=ms
+            setInterpolator { PanelMotion.ease(it) }
             addUpdateListener {
-                zoom=(it.animatedValue as Float).coerceIn(0f,1f)
-                if(!open && zoom==0f && it.animatedFraction>=1f) resize()
+                zoom=it.animatedValue as Float
                 invalidate()
             }
-            start()
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (animation !== animator) return
+                    animator = null
+                    zoom = target
+                    if (!value) resize()
+                    invalidate()
+                }
+            })
         }
+        animator = next
+        next.start()
     }
 
     private fun supports(action:Long) = ((state?.actions ?: 0L) and action)!=0L
@@ -105,7 +163,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         if(e.action==MotionEvent.ACTION_OUTSIDE) { expand(false); return true }
         if(e.action==MotionEvent.ACTION_DOWN) {
             down=e.y
-            control=open && down>=topBar+104*d
+            control=open && !animating && down>=topBar+104*d
         }
         if(e.action==MotionEvent.ACTION_UP && abs(e.y-down)>36*d) {
             expand(e.y>down)
@@ -133,8 +191,11 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         ink.color=olive
         if(bmp==null || bmp.isRecycled) { drawCircle(x,y,r,ink); return }
         save()
-        clipPath(Path().apply { addCircle(x,y,r,Path.Direction.CW) })
-        drawBitmap(bmp,null,RectF(x-r,y-r,x+r,y+r),ink)
+        artClip.rewind()
+        artClip.addCircle(x,y,r,Path.Direction.CW)
+        clipPath(artClip)
+        artRect.set(x-r,y-r,x+r,y+r)
+        drawBitmap(bmp,null,artRect,ink)
         restore()
     }
 
@@ -146,66 +207,91 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         val mid=w/2
         val cy=h/2
         ink.color=Color.BLACK
-        drawRoundRect(mid-72,cy-19,mid+72,cy+19,19f,19f,ink)
-        if(zoom<.5f) {
-            art(mid-49,cy,14f)
-            ink.color=olive
-            for(i in 0..4) {
-                val a=if(state.playing) 6+4*sin(SystemClock.elapsedRealtime()/180.0+i*1.8).toFloat() else 2f
+        drawRoundRect(mid-72,cy-20,mid+72,cy+20,20f,20f,ink)
+        val half = 72 + (mid - 72) * zoom
+        val bottom = cy + 20 + (h + 175 - cy - 20) * zoom
+        if (zoom > 0f) {
+            val radius = 20 + 12 * zoom
+            drawRoundRect(mid-half,cy-20+20*zoom,mid+half,bottom,radius,radius,ink)
+        }
+        val now = SystemClock.elapsedRealtime()
+        val details = PanelMotion.detailsAlpha(zoom)
+        if (details < 255) {
+            val moving = state.playing && ValueAnimator.areAnimatorsEnabled()
+            ink.color = olive
+            ink.alpha = 255 - details
+            for (i in 0..4) {
+                val a = if(moving) 6+4*sin(now/180.0+i*1.8).toFloat() else 4f
                 drawRoundRect(mid+37+i*5,cy-a,mid+40+i*5,cy+a,2f,2f,ink)
             }
-            if(state.playing) postInvalidateDelayed(80)
+            if (moving && !animating) postInvalidateOnAnimation()
         }
-        if(zoom>0) {
-            val half=72+(mid-72)*zoom
+        // Move one cover between anchors rather than swapping two images mid-transition.
+        val artX = mid-49 + (100-mid)*zoom
+        val artRadius = 14+20*zoom
+        art(artX, cy+(h+53-cy)*zoom, artRadius)
+        if (details == 0) return@with
+        save()
+        clipRect(mid-half,h,mid+half,bottom)
+        translate(0f, h - 24 * (1 - zoom))
+        val textX = artX + artRadius + 17
+        ink.textAlign=Paint.Align.LEFT
+        ink.typeface=Typeface.DEFAULT_BOLD
+        ink.textSize=18f
+        ink.color=Color.WHITE
+        ink.alpha=details
+        drawText(displayTitle,textX,37f,ink)
+        ink.typeface=Typeface.DEFAULT
+        ink.textSize=14f
+        ink.color=Color.LTGRAY
+        ink.alpha=details
+        drawText(displayArtist,textX,59f,ink)
+        val pos=state?.let { LivePolicy.position(it.position,it.lastPositionUpdateTime,
+            now,if(it.playing) it.playbackSpeed else 0f,duration) } ?: 0L
+        val progress=if(duration>0) pos.toFloat()/duration else 0f
+        save()
+        translate(textX+1,79f)
+        ink.style=Paint.Style.STROKE
+        ink.strokeWidth=3.4f
+        ink.color=Color.DKGRAY
+        ink.alpha=details
+        drawPath(wave,ink)
+        clipRect(-2f,-6f,(w-125)*progress,6f)
+        ink.color=accent
+        ink.alpha=details
+        drawPath(wave,ink)
+        ink.style=Paint.Style.FILL
+        restore()
+        if (bottom > h + 80f) {
+            val y=135f
+            ink.color=if(canToggle()) accent else Color.GRAY
+            ink.alpha=details
+            for(i in 0..11) drawCircle(mid+20*cos(i*PI/6).toFloat(),y+20*sin(i*PI/6).toFloat(),9f,ink)
+            drawCircle(mid,y,24f,ink)
+            fun triangle(x:Float,dir:Float) {
+                arrow.rewind()
+                arrow.moveTo(x-7*dir,y-10)
+                arrow.lineTo(x+9*dir,y)
+                arrow.lineTo(x-7*dir,y+10)
+                arrow.close()
+                drawPath(arrow,ink)
+            }
             ink.color=Color.BLACK
-            drawRoundRect(mid-half,cy,mid+half,h+175*zoom,30f,30f,ink)
-            if(zoom>.6f) {
-                save()
-                clipRect(0f,h,w,h+172*zoom)
-                art(51f,h+53,34f)
-                ink.textAlign=Paint.Align.LEFT
-                fun label(text:String,y:Float,size:Float,color:Int) {
-                    ink.color=color; ink.textSize=size
-                    drawText(TextUtils.ellipsize(text,ink,max(1f,w-120),TextUtils.TruncateAt.END).toString(),102f,h+y,ink)
-                }
-                ink.typeface=Typeface.DEFAULT_BOLD
-                label(title,37f,18f,Color.WHITE)
-                ink.typeface=Typeface.DEFAULT
-                label(artist,59f,14f,Color.LTGRAY)
-                val pos=state?.let { LivePolicy.position(it.position,it.lastPositionUpdateTime,
-                    SystemClock.elapsedRealtime(),if(it.playing) it.playbackSpeed else 0f,duration) } ?: 0L
-                val length=(w-125).toInt()
-                val progress=if(duration>0) pos.toFloat()/duration else 0f
-                for(i in 0 until length) {
-                    ink.color=if(i<length*progress) accent else Color.DKGRAY
-                    drawCircle(103f+i,h+79+3*sin(i/8f),1.7f,ink)
-                }
-                val y=h+135
-                ink.color=if(canToggle()) accent else Color.GRAY
-                for(i in 0..11) drawCircle(mid+20*cos(i*PI/6).toFloat(),y+20*sin(i*PI/6).toFloat(),9f,ink)
-                drawCircle(mid,y,24f,ink)
-                fun triangle(x:Float,dir:Float) {
-                    drawPath(Path().apply {
-                        moveTo(x-7*dir,y-10); lineTo(x+9*dir,y); lineTo(x-7*dir,y+10); close()
-                    },ink)
-                }
-                ink.color=Color.BLACK
-                if(state.playing) {
-                    drawRoundRect(mid-8,y-10,mid-2,y+10,2f,2f,ink)
-                    drawRoundRect(mid+2,y-10,mid+8,y+10,2f,2f,ink)
-                } else triangle(mid,1f)
-                for(dir in listOf(-1f,1f)) {
-                    val x=mid+dir*w*.29f
-                    ink.color=if(supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT))
-                        Color.WHITE else Color.DKGRAY
-                    triangle(x,dir)
-                    drawRect(x+dir*10-2,y-10,x+dir*10+2,y+10,ink)
-                }
-                restore()
-                if(state.playing && duration>0) postInvalidateDelayed(500)
+            if(state.playing) {
+                drawRoundRect(mid-8,y-10,mid-2,y+10,2f,2f,ink)
+                drawRoundRect(mid+2,y-10,mid+8,y+10,2f,2f,ink)
+            } else triangle(mid,1f)
+            for(i in -1..1 step 2) {
+                val dir=i.toFloat()
+                val x=mid+dir*w*.29f
+                ink.color=if(supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT))
+                    Color.WHITE else Color.DKGRAY
+                ink.alpha=details
+                triangle(x,dir)
+                drawRect(x+dir*10-2,y-10,x+dir*10+2,y+10,ink)
             }
         }
-        Unit
+        restore()
+        if (!animating && state.playing && duration>0) postInvalidateDelayed(500)
     }
 }

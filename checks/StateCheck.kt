@@ -38,5 +38,38 @@ fun main() {
     check(!shown(false, paused))
     check(!shown(true, playing))
     check(shown(false, playing))
+    checkPanelMotion()
     println("State checks passed")
+}
+
+private fun checkPanelMotion() {
+    val full = PanelMotion.durationMs(0f, 1f)
+    check(full in 245L..255L)
+    check(PanelMotion.durationMs(.75f, 1f) in 120L..130L)
+    check(PanelMotion.durationMs(.6f, .6f) == 0L)
+    check(PanelMotion.ease(0f) == 0f && PanelMotion.ease(1f) == 1f)
+    check(PanelMotion.detailsAlpha(0f) == 0 && PanelMotion.detailsAlpha(1f) == 255)
+    check(PanelMotion.needsLargeWindow(true, 0f))
+    check(!PanelMotion.needsLargeWindow(false, 0f))
+    for (hz in listOf(60, 90, 120)) {
+        val frames = (full * hz / 1000).toInt()
+        var previous = 0f
+        for (i in 1..frames) {
+            val current = PanelMotion.ease(i.toFloat() / frames)
+            check(current > previous && current <= 1f)
+            check(PanelMotion.detailsAlpha(current) >= PanelMotion.detailsAlpha(previous))
+            // Reverse from every sampled frame. The window must survive until the final frame.
+            var last = current
+            val steps = maxOf(1, (PanelMotion.durationMs(current, 0f) * hz / 1000).toInt())
+            for (j in 0..steps) {
+                val closing = current * (1f - PanelMotion.ease(j.toFloat() / steps))
+                if (j == 0) check(closing == current)
+                check(closing in 0f..last)
+                check(PanelMotion.needsLargeWindow(false, closing) == (j < steps))
+                last = closing
+            }
+            previous = current
+        }
+    }
+    println("Panel motion checks passed (60/90/120 Hz samples and reversals)")
 }

@@ -30,6 +30,7 @@ class IslandService : AccessibilityService() {
     private var panelAttached = false
     private var selected = ""
     private var pinned: String? = null
+    private var prioritizeFlash = false
     private var completed = false
     private var choices = emptyList<LiveItem>()
     private var awake = true
@@ -95,7 +96,7 @@ class IslandService : AccessibilityService() {
             return
         }
         connections.start()
-        if (mediaGranted()) music.start() else if (controller != null) music.stop()
+        if (mediaGranted()) music.start() else music.stop()
         render()
     }
 
@@ -113,6 +114,7 @@ class IslandService : AccessibilityService() {
     private fun connection(kind: String, item: LiveItem?) {
         if (item == null) events.remove(kind)
         else if (allowed() && prefs.getBoolean(kind, true)) {
+            prioritizeFlash = true
             events[kind] = item to (SystemClock.elapsedRealtime() + 4500L)
         }
         render()
@@ -120,6 +122,7 @@ class IslandService : AccessibilityService() {
 
     private fun cycle() {
         if (choices.size < 2) return
+        prioritizeFlash = false
         pinned = Activities.cycle(choices, selected)
         render()
     }
@@ -163,7 +166,9 @@ class IslandService : AccessibilityService() {
         val delay = minOf(nextTick, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
         if (delay != Long.MAX_VALUE) handler.postDelayed(tick, delay)
         if (choices.none { it.kind == pinned }) pinned = null
-        val current = choices.firstOrNull { it.kind == pinned } ?: choices.firstOrNull()
+        if (flashes.isEmpty()) prioritizeFlash = false
+        val current = if (prioritizeFlash) choices.firstOrNull()
+            else choices.firstOrNull { it.kind == pinned } ?: choices.firstOrNull()
         val changed = selected != current?.kind
         selected = current?.kind.orEmpty()
         if (current == null || current.kind == "music") {

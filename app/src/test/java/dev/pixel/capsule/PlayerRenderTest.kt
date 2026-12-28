@@ -19,6 +19,49 @@ import kotlin.math.abs
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w412dp-h915dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerRenderTest {
+    @Test fun gestureAndTeardownSmoke() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = MediaSession(context, "GestureFixture")
+        var resizes = 0
+        val player = Player(context) { resizes++ }
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun advance(ms: Long) = main.idleFor(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+        fun touch(action: Int, y: Float) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val e = android.view.MotionEvent.obtain(now, now, action, 120f, y, 0)
+            try { check(player.onTouchEvent(e)) } finally { e.recycle() }
+        }
+        try {
+            player.topBar = 96
+            player.layout(0, 0, 296, 96)
+            player.bind(session.controller)
+            touch(android.view.MotionEvent.ACTION_DOWN, 42f)
+            touch(android.view.MotionEvent.ACTION_UP, 42f)
+            advance(1000)
+            check(player.open && player.needsLargeWindow && resizes > 0)
+            player.layout(0, 0, 776, 448)
+            touch(android.view.MotionEvent.ACTION_DOWN, 180f)
+            touch(android.view.MotionEvent.ACTION_UP, 40f)
+            advance(1000)
+            check(!player.open && !player.needsLargeWindow && !player.animating)
+            player.expand(true)
+            advance(60)
+            player.expand(false)
+            advance(1000)
+            check(!player.needsLargeWindow && !player.animating)
+            // Rebind before a delayed single tap could fire on a different track.
+            touch(android.view.MotionEvent.ACTION_DOWN, 42f)
+            touch(android.view.MotionEvent.ACTION_UP, 42f)
+            player.clear()
+            player.bind(session.controller)
+            advance(1000)
+            check(!player.open && !player.needsLargeWindow && !player.animating)
+        } finally {
+            player.clear()
+            session.release()
+        }
+    }
+
     @Test fun renderedSequence() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "RenderFixture")

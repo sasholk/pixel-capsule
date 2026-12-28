@@ -87,6 +87,10 @@ class CapsuleSmoke : Instrumentation() {
     // Poll the actual WindowManager roots on the UI thread. Reject transient success.
     private fun expect(name: String, expanded: Boolean?) {
         step = name
+        // The overlay may disappear before SystemUI has rendered its panel.
+        // Inspect only the foreground package on this disposable test device.
+        val panel = name == "06-notifications" || name == "08-quick-settings"
+        val settling = if (panel) 3000L else if (name in setOf("07-restored", "09-still-paused")) 1600L else 500L
         val started = SystemClock.elapsedRealtime()
         var since = 0L
         var last = ""
@@ -100,8 +104,13 @@ class CapsuleSmoke : Instrumentation() {
                     (if (expanded) p.height > p.topBar else p.height == p.topBar)
             }
             val now = SystemClock.elapsedRealtime()
+            if (panel && matches) {
+                val foreground = automation.rootInActiveWindow?.packageName?.toString()
+                last += " foreground=$foreground"
+                matches = foreground == "com.android.systemui"
+            }
             if (!matches) since = 0L else if (since == 0L) since = now
-            if (since != 0L && now - since >= 500) {
+            if (since != 0L && now - since >= settling) {
                 events.add("$name $last stable at ${now - started}ms")
                 capture(name, expanded)
                 return

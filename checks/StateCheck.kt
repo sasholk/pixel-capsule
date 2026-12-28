@@ -39,6 +39,7 @@ fun main() {
     check(!shown(true, playing))
     check(shown(false, playing))
     checkPanelMotion()
+    checkOverlay()
     println("State checks passed")
 }
 
@@ -72,4 +73,18 @@ private fun checkPanelMotion() {
         }
     }
     println("Panel motion checks passed (60/90/120 Hz samples and reversals)")
+}
+
+private fun checkOverlay() {
+    for (mask in 0..15) {
+        check(overlayChange(false, mask and 1 != 0, mask and 2 != 0,
+            mask and 4 != 0, mask and 8 != 0) == OverlayChange.REMOVE)
+    }
+    check(overlayChange(true,true,false,false,true) == OverlayChange.ENTER)
+    check(overlayChange(true,true,true,false,true) == OverlayChange.REFRESH)
+    check(overlayChange(true,false,true,false,true) == OverlayChange.EXIT)
+    check(overlayChange(true,false,true,true,true) == OverlayChange.IGNORE)
+    check(overlayChange(true,true,true,true,true) == OverlayChange.RESUME)
+    check(overlayChange(true,false,true,false,false) == OverlayChange.REMOVE)
+    println("Overlay transition and privacy checks passed")
 }

@@ -82,3 +82,17 @@ object PanelMotion {
     fun detailsAlpha(progress: Float): Int =
         (255 * ((progress - .34f) / .66f).coerceIn(0f, 1f)).roundToInt()
 }
+
+// Only a playback transition may linger. Privacy and lifecycle gates always win.
+enum class OverlayChange { REMOVE, IGNORE, EXIT, ENTER, RESUME, REFRESH }
+
+fun overlayChange(allowed: Boolean, playing: Boolean, attached: Boolean, exiting: Boolean,
+                  animated: Boolean): OverlayChange = when {
+    !allowed -> OverlayChange.REMOVE
+    playing && !attached -> OverlayChange.ENTER
+    playing && exiting -> OverlayChange.RESUME
+    playing -> OverlayChange.REFRESH
+    !attached || !animated -> OverlayChange.REMOVE
+    exiting -> OverlayChange.IGNORE
+    else -> OverlayChange.EXIT
+}

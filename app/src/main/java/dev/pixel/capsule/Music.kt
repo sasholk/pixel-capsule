@@ -12,13 +12,16 @@ import android.service.notification.NotificationListenerService
 // No notification callbacks. The user grants this component access to active media sessions.
 class SessionAccess : NotificationListenerService() {
     override fun onListenerConnected() { refresh?.invoke() }
-    override fun onListenerDisconnected() { refresh?.invoke() }
-    companion object { var refresh: (() -> Unit)? = null }
+    override fun onListenerDisconnected() { disconnected?.invoke() }
+    companion object {
+        var refresh: (() -> Unit)? = null
+        var disconnected: (() -> Unit)? = null
+    }
 }
 
 val PlaybackState?.playing: Boolean get() = this?.state == PlaybackState.STATE_PLAYING
 
-class Music(context: Context, val emit: (MediaController?) -> Unit) {
+class Music(context: Context, private val emit: (MediaController?) -> Unit, private val remove: () -> Unit) {
     // Only same-process instrumentation in a debuggable APK can opt into a local fixture.
     companion object { @Volatile internal var allowTestSession = false }
     private val self = context.packageName
@@ -64,7 +67,7 @@ class Music(context: Context, val emit: (MediaController?) -> Unit) {
             try {
                 manager.addOnActiveSessionsChangedListener(listener, access, handler)
                 active = true
-            } catch (_: SecurityException) { emit(null); return }
+            } catch (_: SecurityException) { remove(); return }
         }
         reload()
     }
@@ -76,6 +79,6 @@ class Music(context: Context, val emit: (MediaController?) -> Unit) {
             watched.forEach { it.unregisterCallback(callback) }
             watched = emptyList()
         }
-        emit(null)
+        remove()
     }
 }

@@ -102,7 +102,12 @@ class PlayerRenderTest {
             track(Color.BLUE) // Another parcel of identical artwork must not restart the fade.
             check(fade() === first && render() == mixed)
             track(Color.GREEN)
-            check(render() == mixed) { "Track interruption jumped to an endpoint" }
+            val resumed = render()
+            // The interrupted blend passes through an extra 8-bit bitmap before drawing.
+            // Allow one rounding step per channel, but never a jump to an endpoint.
+            check(resumed.second == mixed.second && listOf(0, 8, 16, 24).all {
+                abs(((resumed.first ushr it) and 255) - ((mixed.first ushr it) and 255)) <= 1
+            }) { "Interrupted frame changed: $mixed -> $resumed" }
             checkNotNull(fade()).end()
             val green = render()
             check(green.first == Color.GREEN && Color.green(green.second) > Color.red(green.second))

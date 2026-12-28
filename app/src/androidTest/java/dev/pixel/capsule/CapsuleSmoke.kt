@@ -235,13 +235,30 @@ class CapsuleSmoke : Instrumentation() {
         File(report, "warm-5x-draws-ns.txt").writeText(draws.joinToString("\n"))
         intervals("warm_5x", draws)
         events.add("Warm opening at 5x duration: ${draws.size} intermediate draws")
+        session.setPlaybackState(PlaybackState.Builder()
+            .setState(PlaybackState.STATE_BUFFERING, 0L, 0f).build())
+        SystemClock.sleep(350)
+        runOnMainSync { check(player()?.open == true) { "Brief buffering dismissed the panel" } }
         track("Наступний трек", 0xff2761da.toInt())
+        playback(true)
         expect("album-changed", true)
         memory("album_changed")
         tap(pause = true)
         expect("03-paused", null)
         playback(true)
         expect("04-resumed", false)
+        // Pin both events to a single UI turn instead of racing a slow emulator clock.
+        runOnMainSync {
+            val p = checkNotNull(player())
+            val service = p.context as IslandService
+            val show = IslandService::class.java.getDeclaredMethod("show",
+                android.media.session.MediaController::class.java).apply { isAccessible = true }
+            show.invoke(service, null as Any?)
+            val params = p.layoutParams as android.view.WindowManager.LayoutParams
+            check(params.flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+            show.invoke(service, session.controller)
+        }
+        expect("resume-interrupted", false)
         tap()
         expect("05-reopened", true)
         shell("cmd statusbar expand-notifications")

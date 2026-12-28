@@ -45,10 +45,42 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
     }
     private val listener = MediaSessionManager.OnActiveSessionsChangedListener { if (active) reload() }
 
+    private var displayed: android.media.session.MediaSession.Token? = null
+    private var waiting = false
+    private val expireTransition = Runnable {
+        waiting = false
+        displayed = null
+        render()
+    }
+
+    private fun cancelTransition() {
+        if (waiting) handler.removeCallbacks(expireTransition)
+        waiting = false
+    }
+
     private fun render() {
         if (!active) return
         // Keep paused controllers subscribed so playback can resume without a session change.
-        emit(LivePolicy.choose(watched, ::source) { it.playbackState.playing })
+        val next = LivePolicy.choose(watched, ::source) { it.playbackState.playing }
+        if (next == null && displayed != null) {
+            val current = watched.firstOrNull { it.sessionToken == displayed }
+            when (current?.playbackState?.state) {
+                PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING,
+                PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+                PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> {
+                    // Keep the last rendered frame only for this session. Metadata bursts
+                    // must not extend the grace period. Real pauses always fall through.
+                    if (!waiting) {
+                        waiting = true
+                        handler.postDelayed(expireTransition, 1500L)
+                    }
+                    return
+                }
+            }
+        }
+        cancelTransition()
+        displayed = next?.sessionToken
+        emit(next)
     }
 
     private fun reload() {
@@ -73,6 +105,8 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
     }
 
     fun stop() {
+        cancelTransition()
+        displayed = null
         if (active) {
             active = false
             runCatching { manager?.removeOnActiveSessionsChangedListener(listener) }

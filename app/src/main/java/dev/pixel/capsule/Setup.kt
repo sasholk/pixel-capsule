@@ -31,6 +31,7 @@ abstract class OliveActivity : Activity() {
     protected val inner = 0xff34392d.toInt()
     protected val mainText = 0xfff0f2e8.toInt()
     protected val muted = 0xffc3c8b9.toInt()
+    protected val ground = 0xff13150f.toInt()
     protected val ink = 0xff1b2210.toInt()
     private var signal: Switch? = null
     protected fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
@@ -193,21 +194,23 @@ abstract class OliveActivity : Activity() {
         }
     }
 
-    protected fun page(block: LinearLayout.() -> Unit): ScrollView {
+    protected fun pane(block: LinearLayout.() -> Unit): ScrollView {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(18), dp(16), dp(28))
             block()
         }
-        return ScrollView(this).apply {
-            setBackgroundColor(0xff13150f.toInt())
-            addView(list)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                insets
-            }
-        }.also { setContentView(it) }
+        return ScrollView(this).apply { addView(list) }
+    }
+
+    protected fun page(block: LinearLayout.() -> Unit) = pane(block).apply {
+        setBackgroundColor(ground)
+        setOnApplyWindowInsetsListener { v, insets ->
+            val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        setContentView(this)
     }
 
     /** Content of the dialog screens opened from the capsule. */
@@ -330,7 +333,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.16", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.17", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

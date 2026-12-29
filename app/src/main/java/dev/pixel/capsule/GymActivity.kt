@@ -3,6 +3,9 @@ package dev.pixel.capsule
 import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -10,6 +13,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.*
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -17,7 +22,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** Views live as long as the list itself, so an update never moves the page or drops typed text. */
-class GymActivity : OliveActivity() {
+class GymActivity : GymScreen() {
     private lateinit var scroll: ScrollView
     private lateinit var head: LinearLayout
     private lateinit var list: LinearLayout
@@ -25,6 +30,15 @@ class GymActivity : OliveActivity() {
     private lateinit var help: LinearLayout
     private lateinit var copies: LinearLayout
     private lateinit var banner: Button
+    private lateinit var nav: LinearLayout
+    private lateinit var stats: LinearLayout
+    private lateinit var adder: LinearLayout
+    private lateinit var adding: Button
+    private lateinit var name: EditText
+    private var tabs = listOf<ScrollView>()
+    private val icons = listOf(R.drawable.today, R.drawable.progress, R.drawable.tune)
+    private var tab = 0
+    private var reveal = false
     private val ticking = Runnable { tick() }
     private var counting = false
     private val alert = 0xffffb4a2.toInt()
@@ -46,11 +60,13 @@ class GymActivity : OliveActivity() {
     private inner class Row(val name: String) {
         lateinit var title: TextView
         lateinit var info: TextView
+        lateinit var state: TextView
         lateinit var box: LinearLayout
         val index get() = rows.indexOf(this)
+        private lateinit var text: LinearLayout
         val view = list.card {
             row().apply {
-                val text = column {
+                text = column {
                     minimumHeight = dp(48)
                     title = line(name, 18f, mainText)
                     info = line("")
@@ -59,11 +75,16 @@ class GymActivity : OliveActivity() {
                 text.setOnClickListener { pick() }
                 text.setOnLongClickListener { drag = Drag(this@Row); true }
                 text.setOnTouchListener { _, event -> touch(event) }
+                state = line("", 14f, olive)
+                state.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                state.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) }
                 val more = button("⋯") { toggle() }
+                more.background = RippleDrawable(ColorStateList.valueOf(0x446f8053), null, shape(-1, 24))
                 more.contentDescription = "Налаштувати: $name"
-                more.layoutParams = LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) }
+                more.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) }
             }
             box = column { visibility = View.GONE }
+            setPadding(dp(18), dp(8), dp(10), dp(10))
         }
         private var fingerY = 0f
 
@@ -108,10 +129,20 @@ class GymActivity : OliveActivity() {
             title.setTextColor(if (active && day == Workout.day(now) && index == Workout.index(now)) olive else mainText)
             info.text = when {
                 count > 0 && !active -> "Сьогодні ${GymBook.weights(today!!.sets)}\nДалі ${GymBook.weights(plan)}"
-                count > 0 -> "Сьогодні ${GymBook.weights(today!!.sets)}" + if (count >= plan.size) " · готово" else " · $count/${plan.size}"
+                count > 0 -> "Сьогодні ${GymBook.weights(today!!.sets)}"
                 e.sessions.isEmpty() -> "Нова вправа"
                 else -> "План ${GymBook.weights(plan)}"
             }
+            val basis = Workout.basis(now, e)?.takeIf { it.sets.isNotEmpty() }
+            val harder = basis != null && e.harder(e.whole(basis), Workout.book(now).min)
+            state.text = when {
+                active && count >= plan.size -> "готово"
+                active && count > 0 -> "$count/${plan.size}"
+                basis == null || count > 0 -> ""
+                else -> if (harder) "важче" else "так само"
+            }
+            state.setTextColor(if (count > 0 || harder) olive else muted)
+            text.contentDescription = listOf(name, info.text, state.text).filter { it.isNotEmpty() }.joinToString(". ")
             if (menu !== this) return
             box.removeAllViews()
             box.settings(e, if (active || count == 0) "Сьогодні" else "Наступного разу")
@@ -268,7 +299,7 @@ class GymActivity : OliveActivity() {
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (swiping == null) swiping = false
             MotionEvent.ACTION_MOVE -> {
-                if (drag != null) swiping = false
+                if (drag != null || tab != 0) swiping = false
                 if (swiping == null) {
                     if (abs(dy) > dp(16)) swiping = false
                     else if (abs(dx) > dp(20)) {
@@ -294,21 +325,19 @@ class GymActivity : OliveActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        scroll = page {
-            line("Тренування", 32f, mainText)
+        scroll = pane {
+            line("Сьогодні", 32f, mainText)
             head = column {}
-            row().apply {
-                button("Історія") { startActivity(Intent(this@GymActivity, GymHistoryActivity::class.java)) }
-                button("Як це працює") {
-                    smooth(scroll)
-                    help.visibility = if (help.visibility == View.GONE) View.VISIBLE else View.GONE
-                }
-            }
-            help = card { GymText.STEPS.forEachIndexed { i, step -> line("${i + 1}. $step", 15f, mainText) } }
-            help.visibility = if (Workout.book(this@GymActivity).days.isEmpty()) View.VISIBLE else View.GONE
             list = column {}
-            card {
-                val name = field("Нова вправа, наприклад: Планка 20х12 // 25х12",
+            adding = button("+ Додати вправу") {
+                smooth(scroll)
+                adder.visibility = View.VISIBLE
+                adding.visibility = View.GONE
+                name.requestFocus()
+                getSystemService(InputMethodManager::class.java)?.showSoftInput(name, 0)
+            }
+            adder = card {
+                name = field("Нова вправа, наприклад: Планка 20х12 // 25х12",
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
                 button("Додати") {
                     val book = Workout.book(this@GymActivity)
@@ -316,7 +345,26 @@ class GymActivity : OliveActivity() {
                     if (next === book) name.error = "Напиши назву вправи"
                     else { name.setText(""); Workout.save(this@GymActivity, next) }
                 }
+                visibility = View.GONE
             }
+            addView(View(this@GymActivity), MATCH_PARENT, dp(72)) // Room below the banner.
+        }
+        val progress = pane {
+            row().apply {
+                line("Прогрес", 32f, mainText).layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                addView(ImageButton(context).apply {
+                    setImageResource(R.drawable.calendar)
+                    imageTintList = ColorStateList.valueOf(olive)
+                    background = RippleDrawable(ColorStateList.valueOf(0x446f8053), shape(inner, 24), null)
+                    contentDescription = "Усі тренування"
+                    setOnClickListener { startActivity(Intent(this@GymActivity, GymHistoryActivity::class.java)) }
+                }, dp(48), dp(48))
+            }
+            stats = column {}
+            addView(View(this@GymActivity), MATCH_PARENT, dp(56))
+        }
+        val settings = pane {
+            line("Налаштування", 32f, mainText)
             limit = card {}
             card {
                 line("Відпочинок", 20f, mainText)
@@ -325,8 +373,15 @@ class GymActivity : OliveActivity() {
             }
             copies = card {}
             button("Усі записи текстом") { startActivity(Intent(this@GymActivity, GymTextActivity::class.java)) }
-            addView(View(this@GymActivity), MATCH_PARENT, dp(64)) // Room below the banner.
+            button("Як це працює") {
+                smooth(tabs[2])
+                help.visibility = if (help.visibility == View.GONE) View.VISIBLE else View.GONE
+            }
+            help = card { steps() }
+            help.visibility = View.GONE
+            addView(View(this@GymActivity), MATCH_PARENT, dp(56))
         }
+        tabs = listOf(scroll, progress, settings)
         banner = Button(this).apply {
             isAllCaps = false
             textSize = 16f
@@ -334,23 +389,87 @@ class GymActivity : OliveActivity() {
             visibility = View.GONE
             elevation = dp(8).toFloat()
             setPadding(dp(16), dp(10), dp(16), dp(10))
-            setOnClickListener { Workout.tap(this@GymActivity, "skip") }
         }
-        addContentView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        banner.setOnApplyWindowInsetsListener { v, insets ->
-            val safe = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
-            (v.layoutParams as FrameLayout.LayoutParams).setMargins(dp(16) + safe.left, 0, dp(16) + safe.right, dp(12) + safe.bottom)
-            v.requestLayout()
-            insets
+        val pages = FrameLayout(this).apply {
+            tabs.forEach { addView(it, MATCH_PARENT, MATCH_PARENT) }
+            addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(12)) })
         }
+        nav = LinearLayout(this).apply { setBackgroundColor(surface) }
+        listOf("Сьогодні", "Прогрес", "Налаштування").forEachIndexed { i, label ->
+            nav.addView(Button(this, null, 0).apply {
+                text = label
+                textSize = 13f
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(10), 0, dp(10))
+                compoundDrawablePadding = dp(4)
+                background = RippleDrawable(ColorStateList.valueOf(0x446f8053), null, shape(-1, 26))
+                setOnClickListener { if (i != tab) open(i) }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ground)
+            addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(nav, MATCH_PARENT, WRAP_CONTENT)
+            setOnApplyWindowInsetsListener { v, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val typing = insets.isVisible(WindowInsets.Type.ime())
+                v.setPadding(safe.left, safe.top, safe.right, if (typing) insets.getInsets(WindowInsets.Type.ime()).bottom else 0)
+                nav.setPadding(0, 0, 0, safe.bottom)
+                nav.visibility = if (typing) View.GONE else View.VISIBLE
+                banner.post(ticking)
+                insets
+            }
+        })
+        open(savedInstanceState?.getInt("tab") ?: 0)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+    }
+
+    private fun LinearLayout.steps() = GymText.STEPS.forEachIndexed { i, step -> line("${i + 1}. $step", 15f, mainText) }
+
+    private fun open(next: Int) {
+        val moved = next != tab
+        tab = next
+        currentFocus?.let { getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }
+        tabs.forEachIndexed { i, it -> it.visibility = if (i == tab) View.VISIBLE else View.GONE }
+        icons.forEachIndexed { i, icon ->
+            val on = i == tab
+            (nav.getChildAt(i) as Button).apply {
+                isSelected = on
+                setTextColor(if (on) mainText else muted)
+                val pill = shape(if (on) olive else 0, 16).apply { setSize(dp(64), dp(32)) }
+                val image = getDrawable(icon)!!.mutate().apply { setTint(if (on) ink else muted) }
+                setCompoundDrawablesRelativeWithIntrinsicBounds(null, LayerDrawable(arrayOf(pill, image)).apply {
+                    setLayerSize(1, dp(24), dp(24))
+                    setLayerGravity(1, Gravity.CENTER)
+                }, null, null)
+            }
+        }
+        if (!moved) return
+        reveal = tab == 1
+        draw()
+        tabs[tab].apply { alpha = 0f; animate().alpha(1f).setDuration(160).start() }
     }
 
     /** The rest is visible wherever the page is scrolled, and its end is felt. */
     private fun tick() {
         banner.removeCallbacks(ticking)
         val left = if (Workout.active(this) && Workout.resting(this)) Clocks.timerLeft(this) ?: 0L else null
-        banner.visibility = if (left == null) View.GONE else View.VISIBLE
+        val typing = nav.visibility != View.VISIBLE
+        val start = left == null && !typing && tab == 0 && !Workout.active(this) && Workout.book(this).days.getOrNull(day)?.exercises?.isNotEmpty() == true
+        banner.visibility = if (left == null && !start) View.GONE else View.VISIBLE
+        if (start) {
+            banner.text = "Почати тренування"
+            banner.setTextColor(ink)
+            banner.background = RippleDrawable(ColorStateList.valueOf(0x446f8053), shape(olive, 28), null)
+            banner.setOnClickListener { Workout.start(this, day) }
+        }
         if (left != null) {
+            banner.setOnClickListener { Workout.tap(this, "skip") }
             val next = Workout.upcoming(this)
             val over = left == 0L
             banner.text = (if (over) "Час починати" else "Відпочинок ${GymBook.clock(((left + 999) / 1000).toInt())}") +
@@ -399,11 +518,13 @@ class GymActivity : OliveActivity() {
         val active = Workout.active(this)
         val exercises = book.days.getOrNull(day)?.exercises.orEmpty()
         head.removeAllViews()
-        if (book.days.isEmpty()) head.line(GymText.EMPTY)
-        else {
+        if (book.days.isEmpty()) {
+            head.line(GymText.EMPTY)
+            head.button("Вставити нотатки") { startActivity(Intent(this, GymTextActivity::class.java)) }
+            head.card { steps() }
+        } else {
             head.choice(book.days.mapIndexed { i, it -> it.name to i }, day) { show(it) }
             if (active) head.button("Завершити тренування") { Workout.finish(this) }
-            else if (exercises.isNotEmpty()) head.button("Почати тренування", true) { Workout.start(this, day) }
             if (active && !prefs.getBoolean("enabled", false)) head.line("Капсулу вимкнено. Увімкни її на екрані «Моя капсула».")
         }
         if (rows.map { it.name } != exercises.map { it.name } || rows.isEmpty()) {
@@ -412,9 +533,14 @@ class GymActivity : OliveActivity() {
             rows = exercises.map { Row(it.name) }
         }
         rows.forEachIndexed { i, row -> row.update(exercises[i]) }
-        if (Backup.failed(this)) head.line(GymText.COPY_FAILED, 15f, alert)
+        if (Backup.failed(this)) head.line(GymText.COPY_FAILED + " Це у вкладці «Налаштування».", 15f, alert)
         copies.removeAllViews()
         copies.copies()
+        if (tab == 1) {
+            stats.removeAllViews()
+            stats.progress(Workout.finished(this), reveal)
+            reveal = false
+        }
         tick()
         limit.visibility = if (book.days.isEmpty()) View.GONE else View.VISIBLE
         limit.removeAllViews()
@@ -439,83 +565,16 @@ class GymActivity : OliveActivity() {
 }
 
 /** Past workouts in the order they were really done, and the way of every exercise. */
-class GymHistoryActivity : OliveActivity() {
-    private var byExercise = false
-    private lateinit var body: LinearLayout
-    private val locale = Locale.forLanguageTag("uk")
-
-    private fun date(raw: String, pattern: String) = try {
-        LocalDate.parse(raw).format(DateTimeFormatter.ofPattern(pattern, locale))
-    } catch (_: java.time.DateTimeException) { raw }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        page {
-            line("Історія", 32f, mainText)
-            body = column {}
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        draw()
-    }
-
-    private fun draw() {
-        val book = Workout.book(this)
-        body.removeAllViews()
-        body.choice(listOf("Тренування" to false, "Вправи" to true), byExercise) { byExercise = it; draw() }
-        if (byExercise) for (day in book.days) {
-            body.line(day.name, 20f, olive).setPadding(0, dp(18), 0, 0)
-            day.exercises.forEach { body.exercise(it) }
-        } else {
-            val visits = book.visits()
-            if (visits.isEmpty()) body.card { line(GymText.NO_VISITS) }
-            for (visit in visits) body.card {
-                line(date(visit.date, "d MMMM, EEEE"), 20f, mainText)
-                line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}")
-                visit.done.forEachIndexed { i, (exercise, session) ->
-                    line("${i + 1}. ${exercise.name}", 16f, mainText)
-                    line(GymText.sets(session), 14f)
-                }
-                button("Видалити тренування") {
-                    val title = date(visit.date, "d MMMM")
-                    confirm("Видалити тренування за $title?", "Зникнуть підходи цього дня. Вправи й інші дні залишаться.") {
-                        Workout.save(this@GymHistoryActivity, Workout.book(this@GymHistoryActivity).removeVisit(visit.date))
-                        draw()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun LinearLayout.exercise(e: Exercise) = card {
-        line(e.name, 18f, mainText)
-        val done = e.sessions.filter { it.sets.isNotEmpty() }
-        if (done.isEmpty()) { line("Ще немає записів"); return@card }
-        line(done.takeLast(6).joinToString(" → ") { GymBook.number(e.best(it)) } + " ${e.load.unit}", 16f, olive)
-        val all = column {
-            visibility = View.GONE
-            for (session in done.reversed()) line((if (session.date.isEmpty()) "З нотаток" else date(session.date, "d MMM yyyy")) +
-                (if (session.place > 0) " · була ${session.place}-ю" else "") + "\n" + GymText.sets(session), 14f)
-        }
-        button("Усі підходи") {
-            smooth(body)
-            all.visibility = if (all.visibility == View.GONE) View.VISIBLE else View.GONE
-        }
-    }
-}
-
 object GymText {
     const val MIN = "Скільки повторень треба, щоб стало важче"
     const val HARDER = "«Так само» повторить минулий раз, «Важче» додасть навантаження. Діє лише на один раз."
     const val REST = "Відлік почнеться сам після «Готово». У капсулі можна додати 30 с або почати раніше."
     const val LOAD = "Що означає число в підході"
-    const val EMPTY = "Додай першу вправу нижче або встав свої нотатки в «Усі записи текстом»."
+    const val EMPTY = "Додай першу вправу нижче або встав свої нотатки."
     const val COPY = "Записи є лише в цьому застосунку. Вибери файл, і він оновлюватиметься після кожного тренування. Щоб вберегти записи від втрати телефона, вибери хмару."
     const val COPY_FAILED = "Копія не оновилась. Записи в застосунку цілі. Вибери місце для копії ще раз."
     const val COPY_REFUSED = "У цьому файлі є записи, яких немає в застосунку. Спершу віднови їх або вибери іншу назву."
-    const val NO_VISITS = "Тут будуть тренування з датою. Перше з’явиться, коли запишеш підхід у капсулі. Старі нотатки не мають дат, вони є у «Вправах»."
+    const val NO_VISITS = "Тут будуть тренування з датою. Перше з’явиться, коли завершиш тренування, записане в капсулі. Старі нотатки не мають дат, вони є в «Усі вправи»."
     val STEPS = listOf(
         "Вибери день кнопкою або свайпом убік і натисни «Почати тренування». План на сьогодні вже складено з минулих записів.",
         "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш, а після підходу натисни «Готово».",
@@ -524,11 +583,30 @@ object GymText {
         "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший.",
         "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
-        "Минулі тренування та прогрес є в «Історії»."
+        "Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування."
     )
 
     fun min(reps: Int, common: Boolean) = (if (common) "Загальне правило" else "Лише для цієї вправи") +
         ": від $reps повторень в останньому підході наступного разу буде важче."
+
+    fun count(n: Int, one: String, few: String, many: String) = when {
+        n % 100 in 11..14 -> many
+        n % 10 == 1 -> one
+        n % 10 in 2..4 -> few
+        else -> many
+    }
+
+    private fun size(gain: Double) = GymBook.number(Math.round(abs(gain) * 100) / 100.0)
+
+    /** The sign follows the number on the machine: less counterweight is progress with a minus. */
+    fun signed(e: Exercise, gain: Double) = (if (e.load == Load.HELP) -gain else gain)
+        .let { (if (it > 0) "+" else "−") + size(it) }
+
+    fun change(e: Exercise, gain: Double) = when {
+        gain == 0.0 && e.load == Load.KG -> "Вага та сама"
+        gain == 0.0 -> "Стільки ж"
+        else -> (if (gain > 0) "Важче на " else "Легше на ") + size(gain) + " " + if (e.load == Load.LAPS) count(abs(gain).toInt(), "коло", "кола", "кіл") else "кг"
+    }
 
     fun sets(session: GymSession) = GymBook.show(session.sets).replace(" // ", " · ")
 

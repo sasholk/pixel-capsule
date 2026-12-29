@@ -102,13 +102,16 @@ object Workout {
     private fun place(context: Context, exercise: Exercise, date: String): Int =
         exercise.on(date)?.place ?: (book(context).exercises.count { it.on(date) != null } + 1)
 
+    /** Records without the workout that is still going on, so half of it is not judged. */
+    fun finished(context: Context) = date(context)?.let { book(context).removeVisit(it) } ?: book(context)
+
     fun today(context: Context, exercise: Exercise) = date(context)?.let { exercise.on(it) }
 
     /** Before any set the first exercise is the open one, and before the workout it is the top of the list. */
     private fun first(context: Context, exercise: Exercise): Boolean {
         val date = date(context) ?: return exercise.on(LocalDate.now().toString())?.let { it.place == 1 }
             ?: book(context).days.any { it.exercises.firstOrNull() === exercise }
-        return place(context, exercise, date) == 1 && (exercise.on(date) != null || list(context)[index(context)] === exercise)
+        return place(context, exercise, date) == 1 && (exercise.on(date) != null || list(context).getOrNull(index(context)) === exercise)
     }
 
     fun plan(context: Context, exercise: Exercise): List<GymSet> =

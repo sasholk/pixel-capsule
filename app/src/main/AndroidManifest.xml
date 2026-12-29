@@ -23,6 +23,7 @@
             android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"/>
         <activity android:name=".GymActivity" android:exported="false"/>
+        <activity android:name=".GymExerciseActivity" android:exported="false"/>
         <activity android:name=".GymHistoryActivity" android:exported="false"/>
         <activity android:name=".GymTextActivity" android:exported="false" android:windowSoftInputMode="stateHidden"/>
         <activity android:name=".DemoActivity" android:exported="false"/>

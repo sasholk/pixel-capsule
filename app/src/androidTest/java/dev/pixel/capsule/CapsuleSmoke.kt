@@ -648,7 +648,7 @@ class CapsuleSmoke : Instrumentation() {
             await("gym rest for the banner") { Workout.resting(ctx) }
             press(.5f, 20f)
             screen("31-gym-list", "Станок Б · ")
-            fun listed() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Як це працює")?.isNotEmpty() == true
+            fun listed() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Прогрес")?.isNotEmpty() == true
             fun spot(text: String) = android.graphics.Rect().also {
                 automation.rootInActiveWindow.findAccessibilityNodeInfosByText(text).first().getBoundsInScreen(it)
             }
@@ -669,7 +669,10 @@ class CapsuleSmoke : Instrumentation() {
             shell("input swipe 800 1500 250 1500 200")
             screen("31-gym-other-day", "Станок В")
             check(Workout.day(ctx) == 0) { "Looking at another day moved the workout" }
-            repeat(4) { shell("input swipe 540 1500 540 500 200") }
+            press("Прогрес")
+            screen("31-gym-unfinished", "Поточне тренування")
+            press("Налаштування")
+            repeat(2) { shell("input swipe 540 1500 540 500 200") }
             screen("31-gym-copy", "Вибрати місце")
             press("Вибрати місце")
             fun save() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Save")
@@ -680,6 +683,11 @@ class CapsuleSmoke : Instrumentation() {
             save()!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
             await("copy written") { ctx.prefs.getLong("copyAt", 0L) > 0 && !Backup.failed(ctx) }
             screen("31-gym-copied", "Остання копія")
+            runOnMainSync { Workout.finish(ctx) }
+            press("Прогрес")
+            screen("31-gym-progress", "краще, ніж минулого разу")
+            spot("Станок А, 55").let { touch(it.exactCenterX(), it.exactCenterY()) }
+            screen("31-gym-chart", "Важче на 5 кг")
             open(GymHistoryActivity::class.java)
             screen("31-gym-history", "підходів 4")
             press("Видалити тренування")

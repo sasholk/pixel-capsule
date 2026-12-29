@@ -178,6 +178,65 @@ class GymTest {
         assertFalse(Workout.active(context))
     }
 
+    @Test fun progressComparesOnlyWhatIsComparable() {
+        val book = GymBook.read("""
+            # А
+            Перша
+            30х12
+            35х10
+            40х8 | місце 1 | 2026-12-01
+            40х10 | місце 1 | 2026-12-08
+            Бруси | противага
+            50х10 | місце 2 | 2026-12-01
+            45х10 | місце 2 | 2026-12-08
+            Третя
+            20х12 | місце 1 | 2026-12-01
+            15х12 | місце 3 | 2026-12-08
+            Четверта
+            20х12 | місце 3 | 2026-12-01
+            20х11 | місце 4 | 2026-12-08
+            Нова
+            10х12 | місце 5 | 2026-12-08
+        """.trimIndent())
+        val visit = book.visits().first()
+        assertEquals(listOf(Outcome.BETTER, Outcome.BETTER, Outcome.OTHER_ORDER, Outcome.LOWER, Outcome.FIRST),
+            visit.done.map { Progress.outcome(it.first, it.second) })
+        val (first, dips, third) = book.exercises
+        assertEquals(10.0, Progress.change(first, first.sessions)!!, 0.0)
+        assertEquals(5.0, Progress.change(dips, dips.sessions)!!, 0.0)
+        assertEquals("−5", GymText.signed(dips, 5.0))
+        assertNull(Progress.change(third, third.sessions))
+        // Undated notes set the bar, and two earlier sessions are needed.
+        assertEquals(listOf(GymSet(40.0, 10)), Progress.records(book).map { it.set })
+        val matched = GymBook.read("А\n40х12\n30х12\n40х12 | 2026-12-08\n45х5 | 2026-12-09")
+        assertEquals(listOf(GymSet(45.0, 5)), Progress.records(matched).map { it.set })
+        val lighter = GymBook.read("А\n40х12\n40х12\n20х15 | 2026-12-08")
+        assertTrue(Progress.records(lighter).isEmpty())
+        val mixed = GymBook.read("А\n35х10\n40х10 | місце 1 | 2026-12-01\n40х10 | місце 2 | 2026-12-08").exercises[0]
+        assertEquals(Outcome.BETTER, Progress.outcome(mixed, mixed.sessions.last()))
+        val days = Progress.rhythm(book, java.time.LocalDate.parse("2026-12-09"))
+        assertEquals(2, days.count { it == true })
+        assertEquals(4, days.count { it == null })
+        assertEquals(true, days[22])
+    }
+
+    @Test fun deletingTheOnlyExerciseKeepsOtherDaysOpen() {
+        Workout.save(context, GymBook.read("# А\nПерша\n30х12\n# Б\nДруга\n20х12"))
+        Workout.start(context, 0)
+        Workout.remove(context, 0, 0)
+        assertEquals(22.5, Workout.plan(context, Workout.book(context).exercises[0])[0].weight, 0.0)
+    }
+
+    @Test fun progressWaitsForTheEndOfTheWorkout() {
+        Workout.save(context, GymBook.read("# А\nПерша\n30х12 | місце 1 | 2026-12-01"))
+        Workout.start(context, 0)
+        Workout.command(context, "ok")
+        assertEquals(1, Workout.finished(context).visits().size)
+        assertEquals(2, Workout.book(context).visits().size)
+        Workout.finish(context)
+        assertEquals(2, Workout.finished(context).visits().size)
+    }
+
     @Test fun copyFollowsTheRecords() {
         val file = File(context.cacheDir, "copy.txt").apply { writeText("x".repeat(5000)) }
         val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())

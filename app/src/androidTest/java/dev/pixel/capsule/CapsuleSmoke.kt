@@ -644,7 +644,11 @@ class CapsuleSmoke : Instrumentation() {
             }
             val from = spot("Станок Б")
             val to = spot("Станок А")
-            shell("input draganddrop ${from.centerX()} ${from.centerY()} ${to.centerX()} ${to.centerY()} 900")
+            // draganddrop holds exactly the long-press timeout, which a slow emulator turns into a scroll.
+            shell("input motionevent DOWN ${from.centerX()} ${from.centerY()}")
+            SystemClock.sleep(1200)
+            for (i in 1..5) shell("input motionevent MOVE ${from.centerX()} ${from.centerY() + (to.centerY() - from.centerY()) * i / 5}")
+            shell("input motionevent UP ${to.centerX()} ${to.centerY()}")
             await("gym order") { Workout.book(ctx).exercises[0].name == "Станок Б" && Workout.index(ctx) == 0 }
             screen("31-gym-dragged", "Станок Б")
             shell("input swipe 800 1500 250 1500 200")

@@ -1,6 +1,7 @@
 package dev.pixel.capsule
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -14,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.*
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.time.LocalDate
@@ -55,7 +57,34 @@ class GymActivity : GymScreen() {
     private val day get() = (viewed ?: Workout.day(this)).coerceIn(0, Workout.book(this).days.lastIndex.coerceAtLeast(0))
 
     private fun edit(index: Int, change: (Exercise) -> Exercise) =
-        Workout.save(this, Workout.book(this).change(day, index, change))
+        Workout.adjust(this, Workout.book(this).change(day, index, change))
+
+    private fun rename(title: String, old: String, index: Int?) {
+        val at = day
+        lateinit var field: EditText
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            field = field("Записи залишаться", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, old)
+            field.setSelectAllOnFocus(true)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton("Зберегти", null).setNegativeButton("Скасувати", null).create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        dialog.dress()
+        field.requestFocus()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = field.text.toString().trim()
+            val book = Workout.book(this).rename(at, index, name)
+            if (book == null) {
+                field.error = if (name.isEmpty()) "Введи назву" else "Така назва сплутається із записами. Прибери «|», «#», «*» або «50х12»."
+                return@setOnClickListener
+            }
+            dialog.dismiss()
+            if (name != old) Workout.adjust(this, book)
+        }
+    }
 
     private inner class Row(val name: String) {
         lateinit var title: TextView
@@ -165,12 +194,16 @@ class GymActivity : GymScreen() {
                 choice(listOf("Як усі" to 0, "6" to 6, "8" to 8, "10" to 10, "12" to 12), e.min) { min -> edit(index) { it.copy(min = min) } }
                 line(GymText.min(if (e.min > 0) e.min else common, e.min == 0), 14f)
             }
+            line("Скільки підходів", 15f, mainText)
+            choice(listOf("Авто" to 0, "2" to 2, "3" to 3, "4" to 4, "5" to 5), e.count) { count -> edit(index) { it.copy(count = count) } }
+            line(GymText.count(e.count), 14f)
             line("Відпочинок між підходами", 15f, mainText)
             choice(listOf("1:00" to 60, "1:30" to 90, "2:00" to 120, "3:00" to 180), e.rest) { rest -> edit(index) { it.copy(rest = rest) } }
             line(GymText.REST, 14f)
             line(GymText.LOAD, 15f, mainText)
             choice(Load.entries.map { it.label to it }, e.load) { load -> edit(index) { it.copy(load = load) } }
             line(GymText.load(e.load), 14f)
+            button("Перейменувати") { rename("Назва вправи", e.name, index) }
             button("Видалити вправу") {
                 val count = e.sessions.size
                 confirm("Видалити «${e.name}»?", if (count == 0) "Записів у неї ще немає." else "Разом із нею зникнуть усі її записи: $count.") {
@@ -543,7 +576,15 @@ class GymActivity : GymScreen() {
             head.button("Вставити нотатки") { startActivity(Intent(this, GymTextActivity::class.java)) }
             head.card { steps() }
         } else {
-            head.choice(book.days.mapIndexed { i, it -> it.name to i }, day) { show(it) }
+            val days = head.choice(book.days.mapIndexed { i, it -> it.name to i }, day) { show(it) }
+            book.days.forEachIndexed { i, it ->
+                days.getChildAt(i).setOnLongClickListener { _ ->
+                    swiping = false
+                    if (i != day) show(i)
+                    rename("Назва дня", it.name, null)
+                    true
+                }
+            }
             if (active) head.button("Завершити тренування") {
                 val recorded = Workout.result(this) != null
                 Workout.finish(this)
@@ -604,11 +645,15 @@ object GymText {
         "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш (утримуй, щоб швидше), а після підходу натисни «Готово».",
         "Відпочинок почнеться сам. Щоб виправити зроблений підхід, торкнися його в капсулі, зміни й натисни «Зберегти».",
         "Після останнього підходу вибери «Важче» або «Так само» на наступний раз і натисни «Наступна вправа».",
-        "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший.",
+        "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший, якщо кількість підходів у «⋯» не задано.",
         "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
+        "Щоб перейменувати день, утримуй його назву. Вправу можна перейменувати в «⋯», там само вибрати кількість підходів.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
         "Після «Завершити» побачиш підсумок. Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування, там можна виправити підхід."
     )
+
+    fun count(n: Int) = if (n == 0) "План повторює кількість підходів з останніх тренувань."
+        else "У плані завжди $n. Якщо минулого разу було більше, лишаються найважчі."
 
     fun min(reps: Int, common: Boolean) = (if (common) "Загальне правило" else "Лише для цієї вправи") +
         ": від $reps повторень в останньому підході наступного разу буде важче."

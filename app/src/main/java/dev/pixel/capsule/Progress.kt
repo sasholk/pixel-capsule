@@ -152,14 +152,14 @@ class ChartView(context: Context, private val e: Exercise, private val shown: Li
         val low = values.min()
         val span = values.max() - low
         val dot = (if (large) 7 else 5) * density
-        val side = if (large) maxOf(dot, paint.measureText("100.5") / 2) else dot
+        val side = if (large) maxOf(dot, listOf(shown.first(), shown.last()).maxOf { paint.measureText(GymBook.number(e.best(it))) } / 2) else dot
         val top = dot + if (large) paint.textSize + 8 * density else 0f
         val bottom = height - dot - if (large) 10 * density else 0f
         fun x(i: Int) = if (values.size == 1) (if (large) width / 2f else side) else side + i * (width - 2 * side) / (values.size - 1)
         fun y(i: Int) = if (span == 0.0) (top + bottom) / 2 else (bottom - (bottom - top) * ((values[i] - low) / span)).toFloat()
         line.rewind()
         values.indices.forEach { if (it == 0) line.moveTo(x(it), y(it)) else line.lineTo(x(it), y(it)) }
-        val edge = if (values.size == 1) width.toFloat() else x(0) + (x(values.lastIndex) - x(0)) * drawn + dot
+        val edge = if (values.size == 1) width.toFloat() else x(0) + (x(values.lastIndex) - x(0)) * drawn + side
         canvas.save()
         canvas.clipRect(0f, 0f, edge, height.toFloat())
         if (large && values.size > 1) {

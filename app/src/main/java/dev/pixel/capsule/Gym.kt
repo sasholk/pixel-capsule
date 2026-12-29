@@ -13,8 +13,9 @@ data class GymSet(val weight: Double, val reps: Int, val note: String = "")
 data class GymSession(val sets: List<GymSet>, val date: String = "", val place: Int = 0, val harder: Boolean? = null,
                       val memo: String = "")
 
+/** [count] is the number of sets in the plan, 0 repeats the last workouts. */
 data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0, val rest: Int = 90,
-                    val sessions: List<GymSession> = emptyList()) {
+                    val sessions: List<GymSession> = emptyList(), val count: Int = 0) {
     fun on(date: String) = sessions.lastOrNull { it.date == date }
 
     /** A tired body lifts less, so the first exercise of a workout is compared with other first ones. */
@@ -24,15 +25,19 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
         return past.takeLast(3).lastOrNull { if (first) it.place == 1 else it.place > 1 } ?: past.lastOrNull()
     }
 
+    /** Without the easiest sets above [count]. */
+    private fun fit(sets: List<GymSet>) = if (count == 0 || sets.size <= count) sets else
+        sets.indices.sortedByDescending { sets[it].weight * if (load == Load.HELP) -1 else 1 }.take(count).sorted().map { sets[it] }
+
     /** Sets missed on an unfinished day come from the days before it, so the plan does not shrink. */
     fun whole(session: GymSession): GymSession {
         val at = sessions.indexOfFirst { it === session }
         val recent = sessions.subList(maxOf(0, at - 2), maxOf(0, at)).reversed()
-        return session.copy(sets = recent.fold(session.sets) { sets, it -> sets + it.sets.drop(sets.size) })
+        return session.copy(sets = recent.fold(fit(session.sets)) { sets, it -> sets + fit(it.sets).drop(sets.size) })
     }
 
     fun harder(session: GymSession, common: Int) = session.harder
-        ?: (load == Load.LAPS || session.sets.isNotEmpty() && session.sets.last().reps >= if (min > 0) min else common)
+        ?: (load == Load.LAPS || session.sets.isNotEmpty() && fit(session.sets).last().reps >= if (min > 0) min else common)
 
     fun best(session: GymSession) = session.sets.map { it.weight }.let { if (load == Load.HELP) it.min() else it.max() }
 
@@ -47,18 +52,20 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
 
     /** Every set takes the weight of the following one. Equal sets all move by one step. */
     fun next(session: GymSession, harder: Boolean): List<GymSet> {
-        val sets = session.sets.map { it.copy(note = "") }
-        if (!harder) return sets
+        val sets = fit(session.sets).map { it.copy(note = "") }
+        if (!harder) return fill(sets)
         val up = load != Load.HELP
         val same = sets.all { it.weight == sets[0].weight }
-        return sets.mapIndexed { i, set ->
+        return fill(sets.mapIndexed { i, set ->
             set.copy(weight = if (same || i == sets.lastIndex) step(set.weight, up) else sets[i + 1].weight)
-        }
+        })
     }
+
+    private fun fill(sets: List<GymSet>) = if (sets.isEmpty()) sets else sets + List(maxOf(0, count - sets.size)) { sets.last() }
 
     fun plan(date: String, first: Boolean, common: Int): List<GymSet> {
         val basis = basis(date, first)?.let(::whole)?.takeIf { it.sets.isNotEmpty() }
-            ?: return List(4) { on(date)?.sets?.lastOrNull()?.copy(note = "") ?: GymSet(if (load == Load.LAPS) 6.0 else 20.0, 12) }
+            ?: return List(if (count > 0) count else 4) { on(date)?.sets?.lastOrNull()?.copy(note = "") ?: GymSet(if (load == Load.LAPS) 6.0 else 20.0, 12) }
         return next(basis, harder(basis, common))
     }
 }
@@ -91,6 +98,14 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
     fun change(day: Int, index: Int, edit: (Exercise) -> Exercise) = copy(days = days.mapIndexed { d, it ->
         if (d != day) it else it.copy(exercises = it.exercises.mapIndexed { i, e -> if (i == index) edit(e) else e })
     })
+
+    /** Renames a day or, with [index], its exercise. Null when the text format would read [name] differently. */
+    fun rename(day: Int, index: Int?, name: String): GymBook? {
+        val probe = GymBook(listOf(if (index == null) GymDay(name) else GymDay("-", listOf(Exercise(name)))))
+        if (read(probe.write()) != probe || doubt(probe.write()) != null) return null
+        return if (index != null) change(day, index) { it.copy(name = name) }
+        else copy(days = days.mapIndexed { d, it -> if (d == day) it.copy(name = name) else it })
+    }
 
     fun remove(day: Int, index: Int) = copy(days = days.mapIndexed { d, it ->
         if (d != day) it else it.copy(exercises = it.exercises.filterIndexed { i, _ -> i != index })
@@ -143,6 +158,7 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                 if (e.load != Load.KG) append(" | ${e.load.label.lowercase()}")
                 if (e.rest != 90) append(" | відпочинок ${clock(e.rest)}")
                 if (e.min > 0) append(" | від ${e.min}")
+                if (e.count > 0) append(" | підходів ${e.count}")
                 append('\n')
                 for (s in e.sessions) {
                     append(show(s.sets))
@@ -200,6 +216,7 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                     result.copy(rest = (m * 60 + s).coerceIn(15, 900))
                 }
                 part.startsWith("від ") -> result.copy(min = part.drop(4).trim().toIntOrNull()?.coerceIn(0, 99) ?: 0)
+                part.startsWith("підходів ") -> result.copy(count = part.drop(9).trim().toIntOrNull()?.coerceIn(0, 20) ?: 0)
                 else -> Load.entries.firstOrNull { it.label.equals(part, true) }?.let { result.copy(load = it) } ?: result
             }
             return result

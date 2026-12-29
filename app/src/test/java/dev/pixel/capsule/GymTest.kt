@@ -90,6 +90,52 @@ class GymTest {
         assertEquals(listOf(45.0, 50.0, 55.0), weights(e.plan("", false, 8)))
     }
 
+    @Test fun chosenCountShapesThePlan() {
+        val book = GymBook.read("# Д\nА | підходів 3\n40х12//45х12//50х12//55х10\n45х12//50х12\nБ | противага | підходів 2\n60х9//50х9//55х9\nВ | підходів 5\n20х5//20х5")
+        assertEquals(book, GymBook.read(book.write()))
+        val (a, b, c) = book.exercises
+        // The missed third set comes from the day before, already without its easiest set.
+        assertEquals(listOf(50.0, 55.0, 60.0), weights(a.plan("", false, 8)))
+        assertEquals(listOf(50.0, 55.0), weights(b.plan("", false, 12)))
+        assertEquals(List(5) { 20.0 }, weights(c.plan("", false, 8)))
+        // The capsule shows the next time right after the last set, also after one more than chosen.
+        assertEquals(listOf(50.0, 55.0, 60.0), weights(a.next(a.sessions[0], true)))
+        assertTrue(!a.harder(GymSession(GymBook.sets("45х12//50х12//55х5//20х15")), 8))
+        assertEquals(2, Exercise("Г", count = 2).plan("", false, 8).size)
+    }
+
+    @Test fun renamingKeepsTheRecords() {
+        val book = GymBook.read(notes)
+        val named = book.rename(0, null, "Верх")!!.rename(0, 0, "Жим / нахил 2")!!
+        assertEquals(listOf("Верх", "Другий"), named.days.map { it.name })
+        assertEquals(book.exercises.map { it.sessions }, named.exercises.map { it.sessions })
+        assertEquals(named, GymBook.read(named.write()))
+        for (bad in listOf("", "Жим | противага", "# Жим", "Жим 50х12", "вага росте від 5", "А\nБ", "Жим *")) assertNull(bad, book.rename(0, 0, bad))
+    }
+
+    @Test fun renamingDuringAWorkoutKeepsTheTypedWeight() {
+        Workout.save(context, GymBook.read("# Д\nА\n40х12//40х5"))
+        Workout.start(context, 0)
+        Workout.command(context, "w+")
+        val typed = Workout.card(context)!!.current
+        Workout.adjust(context, Workout.book(context).rename(0, 0, "Б")!!)
+        val card = Workout.card(context)!!
+        assertEquals("Б", card.name)
+        assertEquals(45.0, typed.weight, 0.0)
+        assertEquals(typed, card.current)
+    }
+
+    @Test fun lastChartLabelIsWhole() {
+        val sets = listOf(100.0, 75.0, 100.0).map { GymSession(listOf(GymSet(it, 10))) }
+        val chart = ChartView(context, Exercise("А", sessions = sets), sets, true)
+        chart.measure(android.view.View.MeasureSpec.makeMeasureSpec(320, android.view.View.MeasureSpec.EXACTLY), 0)
+        chart.layout(0, 0, 320, chart.measuredHeight)
+        val image = Bitmap.createBitmap(320, chart.height, Bitmap.Config.ARGB_8888).also { chart.draw(Canvas(it)) }
+        fun lit(columns: IntRange) = columns.count { x -> (0 until 14).any { y -> image.getPixel(x, y) ushr 24 > 128 } }
+        assertTrue(lit(0..159) > 0)
+        assertEquals(lit(0..159).toDouble(), lit(160..319).toDouble(), 1.0)
+    }
+
     @Test fun orderAndHistory() {
         Workout.save(context, GymBook.read("""
             # А

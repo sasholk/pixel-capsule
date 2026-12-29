@@ -715,6 +715,23 @@ class CapsuleSmoke : Instrumentation() {
             check(automation.rootInActiveWindow.packageName != ctx.packageName) { "Did not return to the previous application" }
             open(GymActivity::class.java)
             screen("31-gym-again", "Станок Б · ".take(8))
+            fun menu() = check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Налаштувати: Станок Б").first()
+                .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "No exercise menu" }
+            menu()
+            screen("31-gym-menu", "Скільки підходів")
+            menu()
+            SystemClock.sleep(600)
+            check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Інший").first()
+                .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK)) { "The day has no long press" }
+            screen("31-gym-rename", "Назва дня")
+            check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Інший").first { it.isEditable }.performAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Верх")
+                })) { "The name was not typed" }
+            press("Зберегти")
+            await("day renamed") { Workout.book(ctx).days[1].name == "Верх" }
+            press("День")
+            screen("31-gym-renamed", "Станок Б")
             val from = spot("Станок Б")
             val to = spot("Станок А")
             // draganddrop holds exactly the long-press timeout, which a slow emulator turns into a scroll.

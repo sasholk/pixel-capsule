@@ -48,16 +48,19 @@ object Workout {
     /** Corrects one recorded set. False when the records have changed meanwhile. */
     fun fix(context: Context, session: GymSession, at: Int, set: GymSet?): Boolean {
         val book = book(context).fix(session, at, set) ?: return false
+        // An old workout has nothing to do with the numbers being typed in the capsule now.
+        if (session.date != date(context)) adjust(context, book) else save(context, book)
+        return true
+    }
+
+    /** Saves names and settings without losing the numbers being typed in the capsule. */
+    fun adjust(context: Context, book: GymBook) {
         val typing = Triple(edited, draft, extra)
         save(context, book)
-        // An old workout has nothing to do with the numbers being typed in the capsule now.
-        if (session.date != date(context)) {
-            edited = typing.first
-            draft = typing.second
-            extra = typing.third
-            touch(context)
-        }
-        return true
+        edited = typing.first
+        draft = typing.second
+        extra = typing.third
+        touch(context)
     }
 
     private fun touch(context: Context) =

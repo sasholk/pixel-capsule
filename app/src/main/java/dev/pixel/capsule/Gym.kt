@@ -72,6 +72,15 @@ data class GymDay(val name: String, val exercises: List<Exercise> = emptyList())
 data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
     val exercises get() = days.flatMap { it.exercises }
 
+    /** The day with exercises after the last one trained, in a circle, or null with no dated records. */
+    fun next(): Int? {
+        fun last(day: GymDay) = day.exercises.flatMap { it.sessions }.filter { it.sets.isNotEmpty() }.maxOfOrNull { it.date }.orEmpty()
+        val latest = days.maxOfOrNull(::last).orEmpty()
+        if (latest.isEmpty()) return null
+        val from = days.indexOfLast { last(it) == latest }
+        return (1..days.size).map { (from + it) % days.size }.first { days[it].exercises.isNotEmpty() }
+    }
+
     fun visits(): List<GymVisit> = days.flatMap { day -> day.exercises.flatMap { e -> e.sessions.map { Triple(day.name, e, it) } } }
         .filter { it.third.date.isNotEmpty() && it.third.sets.isNotEmpty() }.groupBy { it.third.date }.toSortedMap(reverseOrder())
         .map { (date, all) ->

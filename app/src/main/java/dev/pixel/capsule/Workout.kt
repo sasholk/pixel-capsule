@@ -53,6 +53,8 @@ object Workout {
 
     fun active(context: Context) = date(context) != null && list(context).isNotEmpty()
     fun day(context: Context) = context.prefs.getInt("gymDay", 0).coerceIn(0, book(context).days.lastIndex.coerceAtLeast(0))
+    /** The running day, or the one to train next. */
+    fun next(context: Context) = if (active(context)) day(context) else book(context).next() ?: day(context)
     fun index(context: Context) = context.prefs.getInt("gymIndex", 0).coerceIn(0, list(context).lastIndex.coerceAtLeast(0))
     private fun list(context: Context) = book(context).days.getOrNull(day(context))?.exercises.orEmpty()
 

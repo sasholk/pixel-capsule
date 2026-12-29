@@ -159,6 +159,7 @@ class ActivityPanel(
     }
 
     private fun expand(show: Boolean) {
+        if (show && !open && current?.pad != null) action("open")
         val item = current ?: return
         if (show) depth = height(item)
         motion.expand(show)
@@ -171,7 +172,7 @@ class ActivityPanel(
 
     private fun buttonAt(x: Float, y: Float, item: LiveItem): String? {
         val w = width / dp
-        if (item.gym != null) return if (!motion.ready) null else
+        if (item.gym != null || item.pad != null) return if (!motion.ready) null else
             hits.firstOrNull { it.first.contains(x/dp, (y-topBar)/dp) }?.second
         if (!motion.ready || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
@@ -208,7 +209,7 @@ class ActivityPanel(
                 tracking = true
                 startX = event.x
                 startY = event.y
-                if (item.gym == null || pressed == null)
+                if (pressed == null || item.gym == null && item.pad == null)
                     postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE ->
@@ -248,11 +249,11 @@ class ActivityPanel(
         return true
     }
 
-    private fun Canvas.symbol(item: LiveItem, x: Float, y: Float, size: Float, opacity: Int = 255) {
+    private fun Canvas.symbol(item: LiveItem, x: Float, y: Float, size: Float, opacity: Int = 255, tint: Int = olive) {
         save()
         translate(x,y)
         scale(size,size)
-        ink.color = olive
+        ink.color = tint
         ink.alpha = opacity
         ink.style = Paint.Style.STROKE
         ink.strokeWidth = 2f
@@ -292,6 +293,20 @@ class ActivityPanel(
                     drawLine(side*4.5f,-6f,side*4.5f,6f,ink)
                     drawLine(side*8.5f,-3.5f,side*8.5f,3.5f,ink)
                 }
+            }
+            "torch" -> {
+                drawRoundRect(-5f,-10f,5f,-5f,1f,1f,ink)
+                drawLine(-5f,-5f,-3f,-1f,ink)
+                drawLine(5f,-5f,3f,-1f,ink)
+                drawRoundRect(-3f,-1f,3f,10f,1f,1f,ink)
+                drawLine(0f,2f,0f,4f,ink)
+            }
+            "note" -> {
+                drawCircle(-5f,6f,3f,ink)
+                drawCircle(5f,4f,3f,ink)
+                drawLine(-2f,6f,-2f,-6f,ink)
+                drawLine(-2f,-6f,8f,-8f,ink)
+                drawLine(8f,-8f,8f,4f,ink)
             }
             "quick" -> {
                 ink.style = Paint.Style.FILL
@@ -436,8 +451,36 @@ class ActivityPanel(
         }
     }
 
+    private fun fit(text: String, size: Float, limit: Float) = TextUtils.ellipsize(text,
+        TextPaint().apply { typeface = Typeface.DEFAULT_BOLD; textSize = size }, limit, TextUtils.TruncateAt.END).toString()
+
+    private fun Canvas.pad(pad: Pad, w: Float) {
+        hits.clear()
+        fun key(left: Float, top: Float, right: Float, bottom: Float, command: String, icon: LiveItem, x: Float, lit: Boolean) {
+            tile(left,top,right,bottom,"",command,lit)
+            symbol(icon,x,(top+bottom)/2,1.1f,tint = if (lit) Color.BLACK else olive)
+        }
+        key(16f,4f,w-16,68f,"workout",GYM_ICON,52f,true)
+        label("Тренування",84f,32f,17f,w-124,Color.BLACK)
+        label(fit(pad.day,14f,w-124),84f,52f,14f,w-124,Color.BLACK)
+        val keys = buildList {
+            if (pad.torch != null) add(Key("torch", TORCH_ICON, "Ліхтарик", pad.torch))
+            if (pad.music) add(Key("music", NOTE_ICON, "Музика"))
+            if (pad.plug != null) add(Key("plug", PLUG_ICON, pad.plug, pad.plugOn))
+            add(Key("all", ALL_ICON, "Усі дії"))
+        }
+        val cell = (w-32+8)/keys.size
+        keys.forEachIndexed { i, it ->
+            val left = 16+i*cell
+            val mid = left+(cell-8)/2
+            key(left,80f,left+cell-8,136f,it.command,it.icon,mid,it.lit)
+            label(fit(it.name,13f,cell-8),mid,156f,13f,cell-8,muted,true)
+        }
+    }
+
     private fun Canvas.details(face: Face, w: Float) {
         val item = face.item
+        item.pad?.let { return pad(it,w) }
         item.gym?.let { return gym(it,w) }
         if (item.kind == "message") return message(face, w)
         label(if (item.finished) "Час вийшов" else item.title,24f,34f,16f,w-126,olive)
@@ -448,7 +491,7 @@ class ActivityPanel(
 
     private fun Canvas.buttons(item: LiveItem, w: Float) {
         val mid = w/2
-        val close = if (item.kind == "quick") "Усі дії" else if (item.clock) "Скинути" else "Закрити"
+        val close = if (item.clock) "Скинути" else "Закрити"
         if (item.twoButtons) {
             button(16f,mid-4,item.action ?: if (item.running) "Пауза" else "Старт",true)
             button(mid+4,w-16,close,false)
@@ -469,19 +512,19 @@ class ActivityPanel(
         val x = motion.x
         val y = motion.y.coerceAtMost(1f)
         val message = item.kind == "message"
-        val gym = item.gym != null
+        val own = item.gym != null || item.pad != null
         val compact = if (face.hidden) 0f else PanelMotion.compactAlpha(x)
         val details = PanelMotion.detailsAlpha(y)
         fade(details,w,h+depth) {
             translate(0f,h-24*(1-y))
             details(face,w)
         }
-        if (!gym) fade(PanelMotion.controlsAlpha(y),w,h+depth) {
+        if (!own) fade(PanelMotion.controlsAlpha(y),w,h+depth) {
             translate(0f,h)
             buttons(item,w)
         }
         val iconX = mid-half+24
-        if (message || gym) {
+        if (message || own) {
             if (compact > 0f) symbol(item,iconX,cy,1f,(255*compact).roundToInt())
         } else {
             // One icon travels between both layouts instead of fading in place.
@@ -520,7 +563,14 @@ class ActivityPanel(
         fade(arrive,w,h+depth) { translate(12*(1-arrive),0f); face(face,half,w,h) }
     }
 
+    private class Key(val command: String, val icon: LiveItem, val name: String, val lit: Boolean = false)
+
     private companion object {
+        val GYM_ICON = LiveItem("gym", "", "")
+        val TORCH_ICON = LiveItem("torch", "", "")
+        val NOTE_ICON = LiveItem("note", "", "")
+        val PLUG_ICON = LiveItem("grid", "", "")
+        val ALL_ICON = LiveItem("quick", "", "")
         const val HIDDEN = 20f
         const val NORMAL = 72f
         const val WIDE = 98f

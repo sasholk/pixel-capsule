@@ -32,6 +32,18 @@ class GymTest {
 
     private fun weights(sets: List<GymSet>) = sets.map { it.weight }
 
+    @Test fun nextDayFollowsTheLastTrainedOne() {
+        val book = GymBook.read(notes)
+        assertNull(book.next())
+        fun trained(from: GymBook, day: Int, date: String) = from.change(day, 0) {
+            it.copy(sessions = it.sessions + GymSession(listOf(GymSet(10.0, 8)), date, 1))
+        }
+        val first = trained(book, 0, "2026-12-20")
+        assertEquals(1, first.next())
+        assertEquals(0, trained(first, 1, "2026-12-22").next())
+        assertEquals("A day without exercises is skipped", 2, first.copy(days = first.days.toMutableList().apply { add(1, GymDay("Порожній")) }).next())
+    }
+
     @Before fun clean() {
         File(context.filesDir, "gym.txt").delete()
         context.prefs.edit().clear().commit()

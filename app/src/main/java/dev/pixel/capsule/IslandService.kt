@@ -47,6 +47,9 @@ class IslandService : AccessibilityService() {
     private var attached = false
     private var exiting = false
     private var claimedAt = 0L
+    private var pad = Pad()
+    private val torch by lazy { Torch(this) { if (bound) render() } }
+    private var plug: PlugSwitch? = null
     private var transitionId = 0L
     // The previous capsule stays below the new one until the new one is opaque.
     private var leaving: View? = null
@@ -97,6 +100,7 @@ class IslandService : AccessibilityService() {
                 if (message?.key == key && !readingMessage()) dropMessage()
             }
             bound = true
+            torch.start()
             Backup.now(this)
         }
         sync()
@@ -205,10 +209,14 @@ class IslandService : AccessibilityService() {
             handler.postDelayed(::finishFling, 500L)
         }
         else if (selected == "quick") {
-            pinned = null
-            if (command == "act") Clocks.startTimer(this, 90) else {
-                panel.collapse()
-                startActivity(Intent(this, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            when (command) {
+                "open" -> openPad()
+                "torch" -> torch.toggle()
+                "plug" -> plug?.press()
+                "workout" -> leavePad(Intent(this, GymActivity::class.java).putExtra("next", true).putExtra("capsule", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                "music" -> packageManager.getLaunchIntentForPackage(LivePolicy.YTM)?.let(::leavePad)
+                else -> leavePad(Intent(this, QuickActivity::class.java))
             }
         } else if (selected == "gym") {
             if (command == "list") {
@@ -225,6 +233,22 @@ class IslandService : AccessibilityService() {
             events.remove(selected)
             render()
         } else Clocks.action(this, selected, command)
+    }
+
+    private fun openPad() {
+        val first = Shelly.plugs(prefs.getString("plugs", null)).firstOrNull()
+        if (plug?.plug != first) plug = first?.let { PlugSwitch(it) { if (bound) render() } }
+        val day = Workout.book(this).days.getOrNull(Workout.next(this))?.name
+        pad = Pad(if (day == null) "Додай свій список" else (if (Workout.active(this)) "Триває: " else "Далі: ") + day,
+            music = packageManager.getLaunchIntentForPackage(LivePolicy.YTM) != null)
+        plug?.read()
+        render()
+    }
+
+    private fun leavePad(intent: Intent) {
+        pinned = null
+        panel.collapse()
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun clearPanel() {
@@ -307,7 +331,9 @@ class IslandService : AccessibilityService() {
         // The rest between sets belongs to the workout card.
         val shown = clocks.filter { it.kind != "timer" || !Workout.resting(this) }
         choices = Activities.ordered(shown, flashes, controller != null, grid, gym) +
-            Activities.quick(clocks.any { it.kind == "timer" })
+            Activities.quick(pad.copy(torch = if (torch.available) torch.lit else null,
+                plug = plug?.run { if (busy) "…" else if (state == null) "Немає даних" else plug.name },
+                plugOn = plug?.run { !busy && state?.on == true } == true))
         val nextTick = if (clocks.any { it.running }) 1000L
             else if (Grid.configured(this)) 30_000L else Long.MAX_VALUE
         // A stray swipe must not hide the real activity behind quick actions for long.
@@ -458,6 +484,7 @@ class IslandService : AccessibilityService() {
         SessionAccess.removed=null
         prefs.unregisterOnSharedPreferenceChangeListener(changes)
         connections.stop()
+        torch.stop()
         unregisterReceiver(screen)
         music.stop()
     }

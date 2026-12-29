@@ -71,6 +71,23 @@ class SourcesTest {
         for (gen in listOf(1, 3)) device(gen, false) { check(runCatching { Shelly.set(it, true) }.isFailure) }
     }
 
+    @Test fun unknownPlugIsReadBeforeItIsSwitched() = device(3, true) { plug ->
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val switch = PlugSwitch(plug) {}
+        fun settle() {
+            val end = System.nanoTime() + 5_000_000_000L
+            while (switch.busy && System.nanoTime() < end) { Thread.sleep(5); main.idle() }
+            check(!switch.busy)
+        }
+        switch.press()
+        switch.press() // Still waiting for the answer.
+        settle()
+        check(switch.state?.on == false)
+        switch.press()
+        settle()
+        check(switch.state?.on == true)
+    }
+
     private val day = """[{"id":1,"from":"2026-12-28T22:00:00.000000Z","to":"2026-12-29T21:59:00.000000Z","series":[
         {"time_series_id":34,"outage_queue_id":7,"type":"OFF"},
         {"time_series_id":33,"outage_queue_id":7,"type":"OFF"},

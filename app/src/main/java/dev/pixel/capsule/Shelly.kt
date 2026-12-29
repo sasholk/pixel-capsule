@@ -6,6 +6,31 @@ import org.json.JSONObject
 data class Plug(val name: String, val origin: String)
 data class PlugState(val on: Boolean, val watts: Double?)
 
+/** One plug on the screen. With no confirmed state a tap only re-reads the device. */
+class PlugSwitch(val plug: Plug, private val changed: () -> Unit) {
+    var state: PlugState? = null
+        private set
+    var busy = false
+        private set
+
+    private fun request(work: () -> PlugState) {
+        if (busy) return
+        busy = true
+        changed()
+        Net.run(work) {
+            state = it.getOrNull()
+            busy = false
+            changed()
+        }
+    }
+
+    fun read() = request { Shelly.status(plug) }
+    fun press() {
+        val known = state ?: return read()
+        request { Shelly.set(plug, !known.on) }
+    }
+}
+
 object Shelly {
     // Commands go over plain HTTP, so only literal private IPv4 addresses are accepted.
     private fun local(host: String): Boolean {

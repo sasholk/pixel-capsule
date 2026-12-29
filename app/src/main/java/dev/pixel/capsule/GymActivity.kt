@@ -323,8 +323,21 @@ class GymActivity : GymScreen() {
 
     private fun neighbour(dx: Float) = (day + if (dx < 0) 1 else -1).takeIf { it in Workout.book(this).days.indices }
 
+    /** The capsule names a day, so a list left open earlier must move to it. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!intent.getBooleanExtra("next", false)) return
+        viewed = Workout.next(this)
+        menu = null
+        rows = emptyList()
+        open(0)
+        draw()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("next", false)) viewed = Workout.next(this)
         scroll = pane {
             line("Сьогодні", 32f, mainText)
             head = column {}

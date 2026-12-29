@@ -149,8 +149,13 @@ fun overlayChange(allowed: Boolean, playing: Boolean, attached: Boolean, exiting
 data class LiveItem(
     val kind: String, val title: String, val value: String,
     val running: Boolean = false, val finished: Boolean = false,
-    val short: String = value, val action: String? = null, val gym: GymCard? = null
+    val short: String = value, val action: String? = null, val gym: GymCard? = null,
+    val pad: Pad? = null
 )
+
+/** Buttons of the idle card. A null torch or plug means that there is none. */
+data class Pad(val day: String = "", val torch: Boolean? = null, val music: Boolean = false,
+               val plug: String? = null, val plugOn: Boolean = false)
 
 object Activities {
     fun ordered(clocks: List<LiveItem>, events: List<LiveItem>, music: Boolean,
@@ -164,8 +169,7 @@ object Activities {
     }
 
     // Always the last mode. Alone it is an invisible touch zone around the camera.
-    fun quick(timer: Boolean) = if (timer) LiveItem("quick", "Швидкі дії", "Ліхтарик і розетки", short = "Дії")
-        else LiveItem("quick", "Швидкі дії", "Таймер 1:30", short = "Дії", action = "Старт")
+    fun quick(pad: Pad) = LiveItem("quick", "Швидкі дії", "Тренування. ${pad.day}", short = "Дії", pad = pad)
 
     // A fresh event wins briefly, even over a finished timer nobody has reset yet.
     fun current(items: List<LiveItem>, events: List<LiveItem>, fresh: Boolean, pinned: String?): LiveItem? =

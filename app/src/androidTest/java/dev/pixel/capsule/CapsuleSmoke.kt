@@ -441,12 +441,70 @@ class CapsuleSmoke : Instrumentation() {
         touch(px, py)
     }
 
+    private fun touchPad(command: String): Boolean {
+        var spot: android.graphics.RectF? = null
+        val loc = IntArray(2)
+        runOnMainSync {
+            val panel = checkNotNull(activityPanel())
+            panel.getLocationOnScreen(loc)
+            val hits = ActivityPanel::class.java.getDeclaredField("hits").apply { isAccessible = true }.get(panel) as List<*>
+            val density = panel.resources.displayMetrics.density
+            spot = hits.map { it as Pair<*, *> }.firstOrNull { it.second == command }?.let { hit ->
+                android.graphics.RectF(hit.first as android.graphics.RectF).apply {
+                    set(left * density, top * density + panel.topBar, right * density, bottom * density + panel.topBar)
+                }
+            }
+        }
+        spot?.let { touch(loc[0] + it.centerX(), loc[1] + it.centerY()) }
+        return spot != null
+    }
+
+    private fun exercisePad() {
+        val cameras = targetContext.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val lit = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        val callback = object : android.hardware.camera2.CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) { lit[cameraId] = enabled }
+        }
+        cameras.registerTorchCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+        try {
+            if (touchPad("torch")) {
+                await("torch on") { lit.values.any { it } }
+                expect("12-idle-torch", true, "quick")
+                touchPad("torch")
+                await("torch off") { lit.values.none { it } }
+            } else events.add("No flash on this device")
+        } finally { cameras.unregisterTorchCallback(callback) }
+        fun trained(vararg dates: String) = runOnMainSync {
+            Workout.save(targetContext, dates.foldIndexed(GymBook.read("# Перший\nСтанок А\n40х12\n# Другий\nСтанок Б\n20х12")) { day, book, date ->
+                book.change(day, 0) { it.copy(sessions = it.sessions + GymSession(listOf(GymSet(40.0, 12)), date, 1)) }
+            })
+        }
+        try {
+            trained("2026-01-02")
+            check(touchPad("workout")) { "No workout button" }
+            screen("12-idle-workout", "Станок Б")
+            shell("input keyevent HOME")
+            expect("12-idle-after-workout", false, "quick")
+            // The list left open must follow the capsule to another day.
+            trained("2026-01-02", "2026-01-04")
+            touchAt(.5f, 20f)
+            expect("12-idle-next-day", true, "quick")
+            touchPad("workout")
+            screen("12-idle-other-day", "Станок А")
+            shell("input keyevent HOME")
+            expect("12-idle-after-other-day", false, "quick")
+        } finally { runOnMainSync { Workout.save(targetContext, GymBook()) } }
+    }
+
     private fun exerciseIdle() {
         fun skipped(what: String, expected: Int) =
             check(skips.poll(5, java.util.concurrent.TimeUnit.SECONDS) == expected) { "$what did not skip" }
         expect("12-idle", false, "quick")
         touchAt(.5f, 20f)
         expect("12-idle-open", true, "quick")
+        exercisePad()
+        touchAt(.5f, 20f)
+        expect("12-idle-open-again", true, "quick")
         touchAt(.5f, 20f)
         expect("12-idle-closed", false, "quick")
         val x = targetContext.resources.displayMetrics.widthPixels / 2

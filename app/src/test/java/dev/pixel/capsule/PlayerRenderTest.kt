@@ -30,7 +30,7 @@ class PlayerRenderTest {
         val path = File("build/reports/player").apply { mkdirs() }
         val timer = LiveItem("timer", "Таймер", "01:30", true)
         val message = LiveItem("message", "Друг", "Кава?", short = "Telegram", action = "Відповісти")
-        val quick = Activities.quick(false)
+        val quick = Activities.quick(Pad())
         fun field(name: String) = ActivityPanel::class.java.getDeclaredField(name).apply { isAccessible = true }.get(panel)
         fun at(ms: Long) {
             for (animator in listOf((field("motion") as Unfold).animator, field("swap") as android.animation.ValueAnimator?))
@@ -65,6 +65,43 @@ class PlayerRenderTest {
         main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
         check(width("flow-hidden") == 0 && !panel.animating && panel.compactWidth == 96)
         panel.clear()
+    }
+
+    @Test fun idlePadPressesWhatItShows() {
+        val done = mutableListOf<String>()
+        val panel = ActivityPanel(RuntimeEnvironment.getApplication(), {}, {}, { done.add(it) })
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val image = Bitmap.createBitmap(776, 448, Bitmap.Config.ARGB_8888)
+        fun tap(x: Float, y: Float) = listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP).forEach {
+            val e = android.view.MotionEvent.obtain(0, 0, it, x, y, 0)
+            try { panel.onTouchEvent(e) } finally { e.recycle() }
+        }
+        fun show(pad: Pad) {
+            panel.bind(Activities.quick(pad), 1)
+            image.eraseColor(Color.TRANSPARENT)
+            panel.draw(Canvas(image))
+        }
+        panel.topBar = 96
+        panel.layout(0, 0, 776, 448)
+        show(Pad())
+        tap(388f, 40f)
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        check(done == listOf("open") && panel.open)
+        show(Pad("Далі: Спина", true, true, "Дуже довга назва розетки", false))
+        File("build/reports/player/pad.png").apply { parentFile!!.mkdirs() }.outputStream()
+            .use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val olive = 0xffd6e5a8.toInt()
+        val row = 96 + 2*88
+        check(image.getPixel(110, row) == olive && image.getPixel(480, row) != olive)
+        for (x in listOf(110f, 300f, 480f, 670f)) tap(x, 96 + 2*108f)
+        tap(388f, 96 + 2*36f)
+        check(done.drop(1) == listOf("torch", "music", "plug", "all", "workout")) { done }
+        // Without a plug, music and flash the remaining button takes the row.
+        show(Pad())
+        tap(110f, 96 + 2*108f)
+        check(done.last() == "all")
+        panel.clear()
+        image.recycle()
     }
 
     @Test fun gestureAndTeardownSmoke() {

@@ -1,18 +1,21 @@
 package dev.pixel.capsule
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.AtomicFile
+import android.widget.Toast
 import java.io.File
 import java.time.LocalDate
 
 /** The running workout. Records live only in the private file of the application. */
 object Workout {
     private const val IDLE_MS = 6 * 3600_000L
+    private const val TAP_MS = 700L
     private var cached: GymBook? = null
     private var edited = -1
     private var draft: GymSet? = null
-    var revision = 0
-        private set
+    private var tappedAt = -TAP_MS
+    private var restEnd = -TAP_MS
 
     private fun file(context: Context) = AtomicFile(File(context.filesDir, "gym.txt"))
 
@@ -24,16 +27,18 @@ object Workout {
 
     fun save(context: Context, book: GymBook) {
         val target = file(context)
-        val out = target.startWrite()
+        var out: java.io.FileOutputStream? = null
         try {
+            out = target.startWrite()
             out.write(book.write().toByteArray())
             target.finishWrite(out)
-        } catch (error: java.io.IOException) {
+        } catch (_: java.io.IOException) {
+            // The old file is intact and the next save writes everything again.
             target.failWrite(out)
-            throw error
+            Toast.makeText(context, "Не вдалося зберегти тренування. Перевір вільне місце.", Toast.LENGTH_LONG).show()
         }
         cached = book
-        revision++
+        clearDraft()
         touch(context)
     }
 
@@ -48,10 +53,19 @@ object Workout {
     fun index(context: Context) = context.prefs.getInt("gymIndex", 0).coerceIn(0, list(context).lastIndex.coerceAtLeast(0))
     private fun list(context: Context) = book(context).days.getOrNull(day(context))?.exercises.orEmpty()
 
-    fun showDay(context: Context, day: Int) {
-        clearDraft()
-        context.prefs.edit().putInt("gymDay", day).putInt("gymIndex", 0).apply()
-        touch(context)
+    /** True while the common timer still holds the rest started here, not a timer of the user. */
+    fun resting(context: Context) =
+        context.prefs.getString("timer", null).let { it != null && it == context.prefs.getString("gymRest", null) }
+
+    private fun startRest(context: Context, seconds: Int) {
+        Clocks.startTimer(context, seconds)
+        restEnd = SystemClock.elapsedRealtime() + seconds * 1000L
+        context.prefs.edit().putString("gymRest", context.prefs.getString("timer", null)).apply()
+    }
+
+    private fun stopRest(context: Context) {
+        if (resting(context)) Clocks.action(context, "timer", "reset")
+        restEnd = -TAP_MS
     }
 
     fun start(context: Context, day: Int) {
@@ -63,14 +77,14 @@ object Workout {
 
     fun finish(context: Context) {
         clearDraft()
-        Clocks.action(context, "timer", "reset")
+        stopRest(context)
         context.prefs.edit().remove("gymDate").apply()
         touch(context)
     }
 
-    fun select(context: Context, index: Int) {
+    fun select(context: Context, index: Int, day: Int = day(context)) {
         clearDraft()
-        context.prefs.edit().putInt("gymIndex", index).apply()
+        context.prefs.edit().putInt("gymDay", day).putInt("gymIndex", index).apply()
         touch(context)
     }
 
@@ -85,14 +99,37 @@ object Workout {
 
     fun today(context: Context, exercise: Exercise) = date(context)?.let { exercise.on(it) }
 
-    fun plan(context: Context, exercise: Exercise): List<GymSet> {
-        val date = date(context).orEmpty()
-        return exercise.plan(date, date.isNotEmpty() && place(context, exercise, date) == 1, book(context).min)
+    /** Before any set the first exercise is the open one, and before the workout it is the top of the list. */
+    private fun first(context: Context, exercise: Exercise): Boolean {
+        val date = date(context) ?: return exercise.on(LocalDate.now().toString())?.let { it.place == 1 }
+            ?: book(context).days.any { it.exercises.firstOrNull() === exercise }
+        return place(context, exercise, date) == 1 && (exercise.on(date) != null || list(context)[index(context)] === exercise)
     }
 
-    fun basis(context: Context, exercise: Exercise): GymSession? {
-        val date = date(context).orEmpty()
-        return exercise.basis(date, date.isNotEmpty() && place(context, exercise, date) == 1)
+    fun plan(context: Context, exercise: Exercise): List<GymSet> =
+        exercise.plan(date(context).orEmpty(), first(context, exercise), book(context).min)
+
+    fun basis(context: Context, exercise: Exercise): GymSession? =
+        exercise.basis(date(context).orEmpty(), first(context, exercise))
+
+    /** The running exercise stays the same one after the list changes around it. */
+    fun move(context: Context, day: Int, from: Int, to: Int) {
+        val at = index(context)
+        save(context, book(context).move(day, from, to))
+        if (day != day(context)) return
+        val next = when {
+            at == from -> to
+            from < at && at <= to -> at - 1
+            to <= at && at < from -> at + 1
+            else -> at
+        }
+        if (next != at) select(context, next)
+    }
+
+    fun remove(context: Context, day: Int, index: Int) {
+        val at = index(context)
+        save(context, book(context).remove(day, index))
+        if (day == day(context) && index < at) select(context, at - 1)
     }
 
     fun setHarder(context: Context, day: Int, index: Int, session: GymSession, harder: Boolean) =
@@ -124,8 +161,8 @@ object Workout {
         return GymCard(exercise.name, List(maxOf(plan.size, done.size)) { done.getOrNull(it) ?: plan[it] },
             done.size, cursor, exercise.load,
             draft ?: if (editing) done[edited] else plan[cursor.coerceAtMost(plan.lastIndex)],
-            basis(context, exercise)?.sets?.getOrNull(cursor),
-            Clocks.timerLeft(context)?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
+            basis(context, exercise)?.let(exercise::whole)?.sets?.getOrNull(cursor),
+            Clocks.timerLeft(context)?.takeIf { resting(context) }?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
             if (over && session != null) exercise.next(session, harder) else null, harder,
             editing, index > 0, index < list.lastIndex, over && following(context) == null)
     }
@@ -135,8 +172,19 @@ object Workout {
         LiveItem("gym", it.name, set, short = it.rest?.let(GymBook::clock) ?: if (it.next != null) "Далі" else set, gym = it)
     }
 
+    /** The large button changes its meaning in place, so a second quick tap must not trigger the new one. */
+    fun tap(context: Context, command: String) {
+        if (command == "ok" || command == "skip" || command == "following") {
+            val now = SystemClock.elapsedRealtime()
+            if (now - tappedAt < TAP_MS || command == "ok" && now - restEnd in 0L..TAP_MS) return
+            tappedAt = now
+        }
+        command(context, command)
+    }
+
     fun command(context: Context, command: String) {
-        val card = card(context) ?: return
+        // The workout has expired: redraw without its card.
+        val card = card(context) ?: return touch(context)
         val date = date(context) ?: return
         val day = day(context)
         val index = index(context)
@@ -161,7 +209,7 @@ object Workout {
             command == "ok" && card.next == null -> {
                 clearDraft()
                 store(session?.sets.orEmpty() + set)
-                Clocks.startTimer(context, exercise.rest)
+                startRest(context, exercise.rest)
             }
             command == "drop" && card.editing -> {
                 val sets = session!!.sets.filterIndexed { i, _ -> i != card.cursor }
@@ -175,8 +223,8 @@ object Workout {
             }
             command == "harder" || command == "same" ->
                 return setHarder(context, day, index, session ?: return, command == "harder")
-            command == "more" -> Clocks.startTimer(context, (card.rest ?: 0) + 30)
-            command == "skip" -> Clocks.action(context, "timer", "reset")
+            command == "more" -> startRest(context, (card.rest ?: 0) + 30)
+            command == "skip" -> stopRest(context)
             command == "prev" && card.before -> return select(context, index - 1)
             command == "next" && card.after -> return select(context, index + 1)
             command == "following" -> return following(context)?.let { select(context, it) } ?: finish(context)

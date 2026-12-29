@@ -68,7 +68,7 @@ class IslandService : AccessibilityService() {
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt" -> {}
+            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest" -> {}
             else -> sync()
         }
     }
@@ -210,7 +210,7 @@ class IslandService : AccessibilityService() {
             if (command == "list") {
                 panel.collapse()
                 startActivity(Intent(this, GymActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } else Workout.command(this, command)
+            } else Workout.tap(this, command)
         } else if (command == "act") {
             ReplyActivity.pending = message ?: return
             startActivity(Intent(this, ReplyActivity::class.java)
@@ -300,8 +300,8 @@ class IslandService : AccessibilityService() {
         }
         completed = done
         val flashes = events.values.sortedByDescending { it.second }.map { it.first }
-        // During a workout the timer is the rest between sets and belongs to its card.
-        val shown = clocks.filter { gym == null || it.kind != "timer" }
+        // The rest between sets belongs to the workout card.
+        val shown = clocks.filter { it.kind != "timer" || !Workout.resting(this) }
         choices = Activities.ordered(shown, flashes, controller != null, grid, gym) +
             Activities.quick(clocks.any { it.kind == "timer" })
         val nextTick = if (clocks.any { it.running }) 1000L

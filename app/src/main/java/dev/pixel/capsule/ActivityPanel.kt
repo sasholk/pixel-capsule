@@ -192,6 +192,8 @@ class ActivityPanel(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val item = current ?: return false
+        // The card may redraw under the finger, so a tap means what was there when it began.
+        val armed = pressed
         if (event.actionMasked != MotionEvent.ACTION_MOVE) {
             removeCallbacks(hold)
             pressed = if (event.actionMasked == MotionEvent.ACTION_DOWN) buttonAt(event.x, event.y, item) else null
@@ -234,7 +236,7 @@ class ActivityPanel(
                     max(dx,dy) > slop -> return true
                     !open || (startY <= topBar && event.y <= topBar) -> performClick()
                     else -> {
-                        val command = buttonAt(startX, startY, item) ?: return true
+                        val command = armed ?: return true
                         if (buttonAt(event.x, event.y, item) == command) {
                             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             action(command)

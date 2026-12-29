@@ -9,8 +9,8 @@ android {
         minSdk 35
         targetSdk 35
         testInstrumentationRunner 'dev.pixel.capsule.CapsuleSmoke'
-        versionCode 14
-        versionName "0.13"
+        versionCode 16
+        versionName "0.14"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

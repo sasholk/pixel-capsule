@@ -10,7 +10,8 @@ enum class Load(val label: String, val unit: String) {
 data class GymSet(val weight: Double, val reps: Int, val note: String = "")
 
 /** [place] is the order within that workout, 0 when unknown. [harder] overrides the rule for the next time. */
-data class GymSession(val sets: List<GymSet>, val date: String = "", val place: Int = 0, val harder: Boolean? = null)
+data class GymSession(val sets: List<GymSet>, val date: String = "", val place: Int = 0, val harder: Boolean? = null,
+                      val memo: String = "")
 
 data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0, val rest: Int = 90,
                     val sessions: List<GymSession> = emptyList()) {
@@ -19,11 +20,21 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
     /** A tired body lifts less, so the first exercise of a workout is compared with other first ones. */
     fun basis(date: String, first: Boolean): GymSession? {
         val past = sessions.filter { it.date.isEmpty() || it.date != date }
-        return past.lastOrNull { (it.place == 1) == first } ?: past.lastOrNull()
+        // Older workouts are too light to be a fair comparison.
+        return past.takeLast(3).lastOrNull { if (first) it.place == 1 else it.place > 1 } ?: past.lastOrNull()
+    }
+
+    /** Sets missed on an unfinished day come from the days before it, so the plan does not shrink. */
+    fun whole(session: GymSession): GymSession {
+        val at = sessions.indexOfFirst { it === session }
+        val recent = sessions.subList(maxOf(0, at - 2), maxOf(0, at)).reversed()
+        return session.copy(sets = recent.fold(session.sets) { sets, it -> sets + it.sets.drop(sets.size) })
     }
 
     fun harder(session: GymSession, common: Int) = session.harder
         ?: (load == Load.LAPS || session.sets.isNotEmpty() && session.sets.last().reps >= if (min > 0) min else common)
+
+    fun best(session: GymSession) = session.sets.map { it.weight }.let { if (load == Load.HELP) it.min() else it.max() }
 
     /** The nearest weight already used on this machine, or a small step where none is close. */
     fun step(weight: Double, up: Boolean): Double {
@@ -46,11 +57,14 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
     }
 
     fun plan(date: String, first: Boolean, common: Int): List<GymSet> {
-        val basis = basis(date, first)?.takeIf { it.sets.isNotEmpty() }
+        val basis = basis(date, first)?.let(::whole)?.takeIf { it.sets.isNotEmpty() }
             ?: return List(4) { on(date)?.sets?.lastOrNull()?.copy(note = "") ?: GymSet(if (load == Load.LAPS) 6.0 else 20.0, 12) }
         return next(basis, harder(basis, common))
     }
 }
+
+/** Everything done on one date, in the real order. */
+data class GymVisit(val date: String, val days: List<String>, val done: List<Pair<Exercise, GymSession>>)
 
 data class GymDay(val name: String, val exercises: List<Exercise> = emptyList())
 
@@ -58,8 +72,23 @@ data class GymDay(val name: String, val exercises: List<Exercise> = emptyList())
 data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
     val exercises get() = days.flatMap { it.exercises }
 
+    fun visits(): List<GymVisit> = days.flatMap { day -> day.exercises.flatMap { e -> e.sessions.map { Triple(day.name, e, it) } } }
+        .filter { it.third.date.isNotEmpty() && it.third.sets.isNotEmpty() }.groupBy { it.third.date }.toSortedMap(reverseOrder())
+        .map { (date, all) ->
+            val sorted = all.sortedBy { it.third.place }
+            GymVisit(date, sorted.map { it.first }.distinct(), sorted.map { it.second to it.third })
+        }
+
     fun change(day: Int, index: Int, edit: (Exercise) -> Exercise) = copy(days = days.mapIndexed { d, it ->
         if (d != day) it else it.copy(exercises = it.exercises.mapIndexed { i, e -> if (i == index) edit(e) else e })
+    })
+
+    fun remove(day: Int, index: Int) = copy(days = days.mapIndexed { d, it ->
+        if (d != day) it else it.copy(exercises = it.exercises.filterIndexed { i, _ -> i != index })
+    })
+
+    fun removeVisit(date: String) = copy(days = days.map { day ->
+        day.copy(exercises = day.exercises.map { e -> e.copy(sessions = e.sessions.filter { it.date != date }) })
     })
 
     fun move(day: Int, from: Int, to: Int): GymBook {
@@ -90,6 +119,7 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                     if (s.place > 0) append(" | місце ${s.place}")
                     if (s.date.isNotEmpty()) append(" | ${s.date}")
                     s.harder?.let { append(if (it) " | важче" else " | так само") }
+                    if (s.memo.isNotEmpty()) append(" | ${s.memo}")
                     append('\n')
                 }
             }
@@ -101,9 +131,12 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
         private const val SET = """\+?(\d+(?:[.,]\d+)?)\s*[хxХX×*]\s*(\d+)"""
         private val set = Regex("$SET(.*)")
         private val inline = Regex("""^(.*?\S)\s+($SET.*)$""")
+        private val inside = Regex("""\d\s*[хxХX×*]\s*\d""")
+        private val word = Regex("""\d+|\p{L}+|×""")
         private val date = Regex("""\d{4}-\d{2}-\d{2}""")
 
         fun number(value: Double) = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+        fun weights(sets: List<GymSet>) = sets.joinToString(" · ") { number(it.weight) }
         fun clock(seconds: Int) = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
         fun show(sets: List<GymSet>) = sets.joinToString(" // ") { "${number(it.weight)}х${it.reps}${it.note}" }
 
@@ -122,7 +155,8 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                 part.startsWith("місце ") -> result.copy(place = part.drop(6).trim().toIntOrNull() ?: 0)
                 part == "важче" -> result.copy(harder = true)
                 part == "так само" -> result.copy(harder = false)
-                else -> result
+                part.isEmpty() -> result
+                else -> result.copy(memo = listOf(result.memo, part).filter { it.isNotEmpty() }.joinToString(" | "))
             }
             return result
         }
@@ -139,6 +173,17 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                 else -> Load.entries.firstOrNull { it.label.equals(part, true) }?.let { result.copy(load = it) } ?: result
             }
             return result
+        }
+
+        private fun words(text: String) = word.findAll(text.lowercase())
+            .map { if (it.value == "x" || it.value == "×") "х" else it.value }.groupingBy { it }.eachCount()
+
+        /** The first line that would lose something or be understood differently. */
+        fun doubt(text: String): String? = text.lines().firstOrNull { line ->
+            val book = read("# -\n-\n$line")
+            val kept = words(book.write())
+            words(line.replace('*', 'х')).any { (word, count) -> (kept[word] ?: 0) < count } ||
+                book.exercises.any { e -> e.sessions.any { s -> s.sets.any { inside.containsMatchIn(it.note) } } }
         }
 
         fun read(text: String): GymBook {
@@ -163,8 +208,10 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                     !marked && line.count { it.isLetter() } > 2 && line == line.uppercase() && line.none { it.isDigit() } ->
                         days.add(line.lowercase().replaceFirstChar { it.uppercase() } to mutableListOf())
                     named != null -> {
-                        day().second.add(exercise(named.groupValues[1]))
-                        record(named.groupValues[2])
+                        val options = line.split('|').drop(1).map { it.trim() }
+                        val (own, rest) = options.partition { exercise("-|$it") != Exercise("-") }
+                        day().second.add(exercise((listOf(named.groupValues[1]) + own).joinToString("|")))
+                        record((listOf(named.groupValues[2].substringBefore('|')) + rest).joinToString("|"))
                     }
                     else -> day().second.add(exercise(line))
                 }

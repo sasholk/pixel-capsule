@@ -1,6 +1,7 @@
 package dev.pixel.capsule
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.*
 import android.content.pm.PackageManager
@@ -12,6 +13,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
+import android.transition.AutoTransition
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.view.inputmethod.InputMethodManager
@@ -44,7 +48,7 @@ abstract class OliveActivity : Activity() {
             addView(it, MATCH_PARENT, WRAP_CONTENT)
         }
 
-    protected fun LinearLayout.card(block: LinearLayout.() -> Unit) {
+    protected fun LinearLayout.card(block: LinearLayout.() -> Unit): LinearLayout {
         val card = LinearLayout(this@OliveActivity).apply {
             orientation = LinearLayout.VERTICAL
             background = shape(surface, 26)
@@ -52,7 +56,36 @@ abstract class OliveActivity : Activity() {
             block()
         }
         addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        return card
     }
+
+    protected fun LinearLayout.column(block: LinearLayout.() -> Unit) = LinearLayout(this@OliveActivity).also {
+        it.orientation = LinearLayout.VERTICAL
+        addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        it.block()
+    }
+
+    protected fun <T> LinearLayout.choice(options: List<Pair<String, T>>, selected: T?, pick: (T) -> Unit) = row().apply {
+        for ((label, value) in options) button(label, value == selected) { pick(value) }.apply {
+            isSelected = value == selected
+            setPadding(dp(4), dp(10), dp(4), dp(10))
+        }
+    }
+
+    protected fun confirm(title: String, text: String, action: () -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(text)
+            .setPositiveButton("Видалити") { _, _ -> action() }.setNegativeButton("Скасувати", null).show().apply {
+                window?.setBackgroundDrawable(shape(inner, 28))
+                for (which in intArrayOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) getButton(which).apply {
+                    isAllCaps = false
+                    setTextColor(olive)
+                }
+            }
+    }
+
+    /** Animates the next change of size or visibility inside [root]. */
+    protected fun smooth(root: ViewGroup) = TransitionManager.beginDelayedTransition(root,
+        AutoTransition().setOrdering(TransitionSet.ORDERING_TOGETHER).setDuration(220))
 
     protected fun LinearLayout.row() = LinearLayout(this@OliveActivity).also {
         it.gravity = Gravity.CENTER_VERTICAL
@@ -277,7 +310,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.13", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.14", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

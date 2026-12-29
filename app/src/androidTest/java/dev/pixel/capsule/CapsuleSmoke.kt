@@ -570,6 +570,7 @@ class CapsuleSmoke : Instrumentation() {
     private fun exerciseGym() {
         val ctx = targetContext
         fun press(fraction: Float, down: Float) {
+            SystemClock.sleep(800) // A quicker second tap is ignored on purpose.
             var x = 0f
             var y = 0f
             runOnMainSync {
@@ -586,7 +587,7 @@ class CapsuleSmoke : Instrumentation() {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             runOnMainSync {
-                Workout.save(ctx, GymBook.read("# День\nСтанок А\n40х12 // 45х12 // 50х10\nСтанок Б\n20х12 // 20х12"))
+                Workout.save(ctx, GymBook.read("# День\nСтанок А\n40х12 // 45х12 // 50х10\nСтанок Б\n20х12 // 20х12\n# Інший\nСтанок В\n10х12"))
                 Workout.start(ctx, 0)
             }
             expect("30-gym", false, "gym")
@@ -611,6 +612,23 @@ class CapsuleSmoke : Instrumentation() {
             await("gym next exercise") { Workout.index(ctx) == 1 }
             open(GymActivity::class.java)
             screen("31-gym-list", "Станок Б")
+            fun spot(text: String) = android.graphics.Rect().also {
+                automation.rootInActiveWindow.findAccessibilityNodeInfosByText(text).first().getBoundsInScreen(it)
+            }
+            val from = spot("Станок Б")
+            val to = spot("Станок А")
+            shell("input draganddrop ${from.centerX()} ${from.centerY()} ${to.centerX()} ${to.centerY()} 900")
+            await("gym order") { Workout.book(ctx).exercises[0].name == "Станок Б" && Workout.index(ctx) == 0 }
+            screen("31-gym-dragged", "Станок Б")
+            shell("input swipe 800 1500 250 1500 200")
+            screen("31-gym-other-day", "Станок В")
+            check(Workout.day(ctx) == 0) { "Looking at another day moved the workout" }
+            open(GymHistoryActivity::class.java)
+            screen("31-gym-history", "підходів 3")
+            press("Видалити тренування")
+            screen("31-gym-delete", "Скасувати")
+            press("Видалити")
+            await("gym visit deleted") { Workout.book(ctx).visits().isEmpty() && Workout.book(ctx).exercises.size == 3 }
             open(GymTextActivity::class.java)
             screen("32-gym-text", "Усі записи")
             shell("input keyevent HOME")

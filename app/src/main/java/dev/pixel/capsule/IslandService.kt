@@ -48,6 +48,8 @@ class IslandService : AccessibilityService() {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         setFitInsetsTypes(0)
+        // The system would otherwise slide the window to its new place on every resize.
+        setCanPlayMoveAnimation(false)
     }
 
     private val panelParams = LP().apply { copyFrom(params) }

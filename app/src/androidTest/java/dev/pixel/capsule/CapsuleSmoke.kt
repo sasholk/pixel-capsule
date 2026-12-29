@@ -103,6 +103,19 @@ class CapsuleSmoke : Instrumentation() {
         } finally { if (pixels !== shot) pixels.recycle() }
     }
 
+    // The system can animate a resized window on its own, dragging the capsule off the camera.
+    private fun checkSteadyCollapse() {
+        step = "steady collapse"
+        runOnMainSync { checkNotNull(player()).expand(false) }
+        await("collapsed") {
+            var done = false
+            runOnMainSync { done = checkNotNull(player()).run { !animating && height == topBar } }
+            done
+        }
+        SystemClock.sleep(50)
+        repeat(4) { check(capture("steady-$it", expanded = false)) { "Capsule drifted from the camera, frame $it" } }
+    }
+
     private fun player(): Player? = WindowInspector.getGlobalWindowViews()
         .filterIsInstance<Player>().filter { it.isAttachedToWindow }.let {
             check(it.size <= 1) { "Duplicate overlays" }
@@ -293,6 +306,7 @@ class CapsuleSmoke : Instrumentation() {
         intervals("opening_1x", draws)
         events.add("Cold opening at system speed: ${draws.size} intermediate draws")
         check(android.animation.ValueAnimator.areAnimatorsEnabled())
+        checkSteadyCollapse()
         // Exercise intermediate frames on the warmed renderer independently of cold-start cost.
         // Stretch only the running test animator, never the device's global settings.
         runOnMainSync { checkNotNull(player()).expand(false) }
@@ -483,7 +497,7 @@ class CapsuleSmoke : Instrumentation() {
         val deadline = SystemClock.elapsedRealtime() + 10_000
         while (!ready()) {
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out: $what" }
-            SystemClock.sleep(100)
+            SystemClock.sleep(10)
         }
     }
 

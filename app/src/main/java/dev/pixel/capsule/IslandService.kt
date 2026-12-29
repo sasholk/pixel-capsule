@@ -163,15 +163,22 @@ class IslandService : AccessibilityService() {
         return item
     }
 
-    private fun cycle() {
+    private fun cycle(step: Int) {
         if (choices.size < 2) return
         prioritizeFlash = false
-        pinned = Activities.cycle(choices, selected)
+        pinned = Activities.cycle(choices, selected, step)
         render()
     }
 
     private fun act(command: String) {
-        if (command == "act") {
+        if (command == "shade") performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        else if (selected == "quick") {
+            pinned = null
+            if (command == "act") Clocks.startTimer(this, 90) else {
+                panel.collapse()
+                startActivity(Intent(this, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } else if (command == "act") {
             ReplyActivity.pending = message ?: return
             startActivity(Intent(this, ReplyActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -220,26 +227,38 @@ class IslandService : AccessibilityService() {
         }
         completed = done
         val flashes = events.values.sortedByDescending { it.second }.map { it.first }
-        choices = Activities.ordered(clocks, flashes, controller != null, grid)
+        choices = Activities.ordered(clocks, flashes, controller != null, grid) +
+            Activities.quick(clocks.any { it.kind == "timer" })
         val nextTick = if (clocks.any { it.running }) 1000L
             else if (Grid.configured(this)) 30_000L else Long.MAX_VALUE
         val delay = minOf(nextTick, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
         if (delay != Long.MAX_VALUE) handler.postDelayed(tick, delay)
-        if (choices.none { it.kind == pinned }) pinned = null
+        if (choices.size == 1 || choices.none { it.kind == pinned }) pinned = null
         if (flashes.isEmpty()) prioritizeFlash = false
         val current = Activities.current(choices, flashes, prioritizeFlash, pinned)
         val changed = selected != current?.kind
         selected = current?.kind.orEmpty()
+        if (choices.size == 1 && attached && controller == null) {
+            // Let the music capsule finish its exit before the idle touch zone returns.
+            selected = ""
+            displayMusic(null)
+            if (attached) return
+            selected = "quick"
+        }
         if (current == null || current.kind == "music") {
             clearPanel()
-            view.otherActivities = (choices.size - 1).coerceAtLeast(0)
+            view.otherActivities = (choices.size - 2).coerceAtLeast(0)
             if (rebind || !attached || exiting || current == null) displayMusic(controller)
             return
         }
         detach()
         if (changed) clearPanel()
-        panel.bind(current, choices.size)
-        if (!panelAttached) {
+        panel.bind(current, if (current.kind == "quick") choices.size else choices.size - 1)
+        if (panelAttached) {
+            val width = panelParams.width
+            sizePanel()
+            if (panelParams.width != width) wm.updateViewLayout(panel, panelParams)
+        } else {
             sizePanel()
             val animate = ValueAnimator.areAnimatorsEnabled()
             panel.alpha = if (animate) 0f else 1f
@@ -285,7 +304,7 @@ class IslandService : AccessibilityService() {
                 wm.updateViewLayout(view, params)
                 view.animate().alpha(0f).scaleX(.86f).scaleY(.86f)
                     .setInterpolator(DecelerateInterpolator()).setDuration(110L)
-                    .withEndAction { if (id == transitionId && exiting) detach() }.start()
+                    .withEndAction { if (id == transitionId && exiting) { detach(); render() } }.start()
                 return
             }
             OverlayChange.RESUME -> {
@@ -329,6 +348,8 @@ class IslandService : AccessibilityService() {
 
     private fun sizePanel() {
         size(panelParams, panel.needsLargeWindow) { panel.topBar = it }
+        if (choices.size == 1 && !panel.needsLargeWindow)
+            panelParams.width = (96 * resources.displayMetrics.density).toInt()
     }
 
     private fun size(lp: LP, expanded: Boolean, setTop: (Int) -> Unit) {

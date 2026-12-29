@@ -113,13 +113,17 @@ object Activities {
         if (grid != null && events.none { it.kind == grid.kind }) add(grid)
     }
 
+    // Always the last mode. Alone it is an invisible touch zone around the camera.
+    fun quick(timer: Boolean) = if (timer) LiveItem("quick", "Швидкі дії", "Ліхтарик і розетки", short = "Дії")
+        else LiveItem("quick", "Швидкі дії", "Таймер 1:30", short = "Дії", action = "Старт")
+
     // A fresh event wins briefly, even over a finished timer nobody has reset yet.
     fun current(items: List<LiveItem>, events: List<LiveItem>, fresh: Boolean, pinned: String?): LiveItem? =
         events.firstOrNull().takeIf { fresh } ?: items.firstOrNull { it.kind == pinned } ?: items.firstOrNull()
 
-    fun cycle(items: List<LiveItem>, current: String): String? {
+    fun cycle(items: List<LiveItem>, current: String, step: Int = 1): String? {
         if (items.isEmpty()) return null
-        return items[(items.indexOfFirst { it.kind == current } + 1) % items.size].kind
+        return items[(items.indexOfFirst { it.kind == current } + step).mod(items.size)].kind
     }
 
     fun percent(level: Int, scale: Int): String =

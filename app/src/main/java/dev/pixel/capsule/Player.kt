@@ -281,7 +281,13 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             context.startActivity(Intent(context,QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     })
-    var cycle: (() -> Unit)? = null
+    private fun skip(next: Boolean) {
+        if (!supports(if (next) PS.ACTION_SKIP_TO_NEXT else PS.ACTION_SKIP_TO_PREVIOUS)) return
+        val controls = session?.transportControls ?: return
+        if (next) controls.skipToNext() else controls.skipToPrevious()
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+    var cycle: ((Int) -> Unit)? = null
     var otherActivities = 0
         set(value) {
             if (field != value) { field = value; invalidate() }
@@ -298,9 +304,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         }
         if (e.action == MotionEvent.ACTION_UP && abs(e.x-startX) > max(36*d, abs(e.y-down))) {
             cancelGestures()
-            if (otherActivities > 0) {
+            val next = e.x < startX
+            if (open) skip(next) else {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                cycle?.invoke()
+                cycle?.invoke(if (next) 1 else -1)
             }
             return true
         }
@@ -314,16 +321,9 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         }
         if(control) {
             if(e.action==MotionEvent.ACTION_UP && open && e.y>=topBar+104*d) {
-                val buttons=session?.transportControls ?: return true
                 when {
-                    e.x<width*.35f -> if(supports(PS.ACTION_SKIP_TO_PREVIOUS)) {
-                        buttons.skipToPrevious()
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    }
-                    e.x>width*.65f -> if(supports(PS.ACTION_SKIP_TO_NEXT)) {
-                        buttons.skipToNext()
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    }
+                    e.x<width*.35f -> skip(false)
+                    e.x>width*.65f -> skip(true)
                     else -> toggle()
                 }
             }

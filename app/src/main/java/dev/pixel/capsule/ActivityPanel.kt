@@ -25,7 +25,7 @@ import kotlin.math.min
 class ActivityPanel(
     context: Context,
     val resize: () -> Unit,
-    val cycle: () -> Unit,
+    val cycle: (Int) -> Unit,
     val action: (String) -> Unit
 ) : View(context) {
     private val dp get() = resources.displayMetrics.density
@@ -57,6 +57,8 @@ class ActivityPanel(
         context.startActivity(Intent(context, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private var multiple = false
+    // Nothing to show: only the touch zone around the camera remains.
+    private val hidden get() = current?.kind == "quick" && !multiple
     private var progress = 0f
     private var animator: ValueAnimator? = null
     private var tracking = false
@@ -176,10 +178,11 @@ class ActivityPanel(
                 val dx = abs(event.x-startX)
                 val dy = abs(event.y-startY)
                 when {
-                    dx > dy && dx >= 36*dp && multiple -> {
+                    dx > dy && dx >= 36*dp -> if (!hidden) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        cycle()
+                        cycle(if (event.x < startX) 1 else -1)
                     }
+                    dy >= dx && dy >= 36*dp && hidden && !open -> if (event.y > startY) action("shade")
                     dy >= dx && dy >= 36*dp -> expand(event.y > startY)
                     max(dx,dy) > slop -> return true
                     !open || (startY <= topBar && event.y <= topBar) -> performClick()
@@ -231,6 +234,10 @@ class ActivityPanel(
                 drawLine(4f,-10f,4f,-5f,ink)
                 drawRoundRect(-7f,-5f,7f,4f,3f,3f,ink)
                 drawLine(0f,4f,0f,10f,ink)
+            }
+            "quick" -> {
+                ink.style = Paint.Style.FILL
+                for (dx in -1..1 step 2) for (dy in -1..1 step 2) drawCircle(dx*5f,dy*5f,3f,ink)
             }
             else -> {
                 drawCircle(0f,1f,8f,ink)
@@ -302,36 +309,38 @@ class ActivityPanel(
         symbol(item,w-54,54f,1.55f)
         when {
             item.twoButtons -> {
-                button(16f,mid-4,if (item.running) "Пауза" else "Старт",true)
-                button(mid+4,w-16,"Скинути",false)
+                button(16f,mid-4,item.action ?: if (item.running) "Пауза" else "Старт",true)
+                button(mid+4,w-16,if (item.kind == "quick") "Усі дії" else "Скинути",false)
             }
             item.finished -> button(16f,w-16,"Скинути",true)
-            else -> button(16f,w-16,"Закрити",true)
+            else -> button(16f,w-16,if (item.kind == "quick") "Усі дії" else "Закрити",true)
         }
     }
 
     override fun onDraw(canvas: Canvas) = with(canvas) {
         val item = current ?: return@with
+        if (hidden && progress == 0f) return@with
         scale(dp,dp)
         val w = width / dp
         val h = topBar / dp
         val mid = w/2
         val cy = h/2
-        val half = 72 + (mid-72)*progress
+        val rest = if (hidden) 20f else 72f
+        val half = rest + (mid-rest)*progress
         val bottom = cy+20 + (h+175-cy-20)*progress
         ink.color = Color.BLACK
-        drawRoundRect(mid-72,cy-20,mid+72,cy+20,20f,20f,ink)
+        drawRoundRect(mid-rest,cy-20,mid+rest,cy+20,20f,20f,ink)
         if (progress > 0f) {
             val r = 20 + 12*progress
             drawRoundRect(mid-half,cy-20+20*progress,mid+half,bottom,r,r,ink)
         }
-        symbol(item,mid-48,cy,1f)
+        if (!hidden) symbol(item,mid-48,cy,1f)
         if (multiple) {
             ink.color = olive
             drawCircle(mid-30,cy,2.5f,ink)
         }
         val reveal = PanelMotion.detailsAlpha(progress)
-        if (reveal < 255) {
+        if (reveal < 255 && !hidden) {
             label(item.short,mid+44,cy+5,14f,46f,Color.argb(255-reveal,214,229,168),true)
         }
         if (reveal > 0) {

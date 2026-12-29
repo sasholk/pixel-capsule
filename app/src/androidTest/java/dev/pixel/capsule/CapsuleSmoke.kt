@@ -20,6 +20,7 @@ class CapsuleSmoke : Instrumentation() {
     private val session by lazy { MediaSession(targetContext, "CapsuleSmoke") }
     private val events = mutableListOf<String>()
     private var step = "setup"
+    private val skips = java.util.concurrent.LinkedBlockingQueue<Int>()
     private var artwork = 0xffad582b.toInt()
     private val metrics by lazy { File(report, "metrics.txt") }
 
@@ -141,7 +142,7 @@ class CapsuleSmoke : Instrumentation() {
                         card.alpha == 1f && selected == kind && !card.animating &&
                         (expanded == null || card.open == expanded) &&
                         (name != "20-timer-finished" || card.contentDescription?.startsWith("Час вийшов") == true)
-                } else if (expanded == null) p == null && card == null
+                } else if (expanded == null) p == null && (card == null || (!panel && selected == "quick" && !card.open))
                 else card == null && p != null && p.isShown &&
                     p.alpha == 1f && p.scaleX == 1f && p.scaleY == 1f &&
                     (p.layoutParams as android.view.WindowManager.LayoutParams).flags and
@@ -174,7 +175,8 @@ class CapsuleSmoke : Instrumentation() {
     private fun playback(playing: Boolean) {
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         session.setPlaybackState(PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE)
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
             .setState(state, 42000L, if (playing) 1f else 0f).build())
     }
 
@@ -220,19 +222,22 @@ class CapsuleSmoke : Instrumentation() {
         }
     }
 
-    private fun swipeLeft() {
+    private fun swipeLeft() = swipe(true)
+
+    private fun swipe(left: Boolean) {
         var start = 0f
         var end = 0f
         var y = 0f
         runOnMainSync {
-            val panel = checkNotNull(activityPanel())
+            val panel = checkNotNull(activityPanel() ?: player())
             val loc = IntArray(2)
             panel.getLocationOnScreen(loc)
             start = loc[0] + panel.width * .84f
             end = loc[0] + panel.width * .16f
             y = loc[1] + minOf(panel.height / 2f, 24f * panel.resources.displayMetrics.density)
         }
-        events.add("Touchscreen swipe left $start → $end at $y")
+        if (!left) start = end.also { end = start }
+        events.add("Touchscreen swipe $start → $end at $y")
         val down = SystemClock.uptimeMillis()
         for (i in 0..4) {
             val action = when (i) {
@@ -268,6 +273,8 @@ class CapsuleSmoke : Instrumentation() {
         shell("settings put secure accessibility_enabled 1")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPause() = playback(false)
+            override fun onSkipToNext() { skips.add(1) }
+            override fun onSkipToPrevious() { skips.add(-1) }
         }, Handler(Looper.getMainLooper()))
         memory("start")
         track("Ранковий тест • Довга назва для перевірки", artwork)
@@ -353,7 +360,57 @@ class CapsuleSmoke : Instrumentation() {
         expect("12-released", null)
         memory("detached")
         check(draws.size >= 2) { "Fewer than two intermediate draws in the slowed probe" }
+        exerciseIdle()
         exerciseActivities()
+    }
+
+    private fun touchAt(x: Float, y: Float) {
+        val loc = IntArray(2)
+        var px = 0f
+        var py = 0f
+        runOnMainSync {
+            val v = checkNotNull(activityPanel() ?: player())
+            v.getLocationOnScreen(loc)
+            px = loc[0] + v.width * x
+            py = loc[1] + y * v.resources.displayMetrics.density
+        }
+        touch(px, py)
+    }
+
+    private fun exerciseIdle() {
+        fun skipped(what: String, expected: Int) =
+            check(skips.poll(5, java.util.concurrent.TimeUnit.SECONDS) == expected) { "$what did not skip" }
+        expect("12-idle", false, "quick")
+        touchAt(.5f, 20f)
+        expect("12-idle-open", true, "quick")
+        touchAt(.5f, 20f)
+        expect("12-idle-closed", false, "quick")
+        val x = targetContext.resources.displayMetrics.widthPixels / 2
+        shell("input swipe $x 20 $x 900 200")
+        expect("12-idle-shade", null, shade = true)
+        shell("cmd statusbar collapse")
+        session.isActive = true
+        expect("12-music", false)
+        swipe(true)
+        expect("12-swipe-to-quick", false, "quick")
+        swipe(false)
+        expect("12-swipe-back", false)
+        check(skips.isEmpty()) { "A compact swipe changed the track" }
+        tap()
+        expect("12-music-open", true)
+        swipe(true)
+        skipped("Swipe left", 1)
+        swipe(false)
+        skipped("Swipe right", -1)
+        var row = 0f
+        runOnMainSync { row = checkNotNull(player()).run { topBar / resources.displayMetrics.density + 135f } }
+        touchAt(.79f, row)
+        skipped("Next button", 1)
+        touchAt(.21f, row)
+        skipped("Previous button", -1)
+        expect("12-still-open", true)
+        session.isActive = false
+        expect("12-idle-again", false, "quick")
     }
 
     private fun exerciseActivities() {

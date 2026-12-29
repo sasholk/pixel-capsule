@@ -99,6 +99,7 @@ private fun checkActivities() {
     check(queue.map { it.kind } == listOf("audio", "power", "timer", "watch", "music"))
     check(Activities.cycle(queue, "music") == "audio")
     check(Activities.cycle(queue, "timer") == "watch")
+    check(Activities.cycle(queue, "audio", -1) == "music")
     check(Activities.cycle(emptyList(), "music") == null)
     check(Activities.ordered(listOf(timer.copy(finished = true)), listOf(plug), true).first().finished)
     check(Activities.ordered(listOf(watch), emptyList(), false) == listOf(watch))

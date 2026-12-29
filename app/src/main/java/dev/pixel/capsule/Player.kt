@@ -49,6 +49,14 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     private val wave = Path()
     private var displayTitle = ""
     private var displayArtist = ""
+    private var oldTitle = ""
+    private var oldArtist = ""
+    private var labels = 1f
+    private var labelAnimator: ValueAnimator? = null
+    private var direction = 1
+    private var pressed = 0f
+    private var pressedAt = 0
+    private var pressAnimator: ValueAnimator? = null
     var topBar = 0
     var open = false
         private set
@@ -62,13 +70,40 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         val newTitle = desc?.title?.toString().orEmpty().ifBlank { "YouTube Music" }
         val newArtist = desc?.subtitle?.toString().orEmpty()
         if (title != newTitle || artist != newArtist) {
+            oldTitle = displayTitle
+            oldArtist = displayArtist
             title = newTitle
             artist = newArtist
             prepareLabels()
+            changeLabels(!initial && zoom > 0f)
         }
         duration=info?.getLong(Meta.METADATA_KEY_DURATION) ?: 0
         updateCover(desc?.iconBitmap?.takeUnless { it.isRecycled }, initial)
         invalidate()
+    }
+
+    private fun changeLabels(animate: Boolean) {
+        labelAnimator?.cancel()
+        labels = 1f
+        if (!animate || !ValueAnimator.areAnimatorsEnabled()) return
+        labels = 0f
+        labelAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 240L
+            interpolator = null
+            addUpdateListener { labels = it.animatedFraction; invalidate() }
+            start()
+        }
+    }
+
+    private fun press(button: Int, down: Boolean) {
+        if (down) pressedAt = button
+        pressAnimator?.cancel()
+        if (!ValueAnimator.areAnimatorsEnabled()) { pressed = 0f; return }
+        pressAnimator = ValueAnimator.ofFloat(pressed, if (down) 1f else 0f).apply {
+            duration = if (down) 90L else 220L
+            addUpdateListener { pressed = it.animatedValue as Float; invalidate() }
+            start()
+        }
     }
 
     // Own only display-sized opaque copies, never recycle a bitmap owned by MediaSession.
@@ -88,9 +123,16 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
 
     private fun accentOf(image: Bitmap?): Int {
         if (image == null) return olive
+        val small = Bitmap.createScaledBitmap(image, 8, 8, true)
         val hsv = FloatArray(3)
-        Color.colorToHSV(image.getPixel(image.width/2, image.height/2), hsv)
-        return if (hsv[1] > .06f) Color.HSVToColor(floatArrayOf(hsv[0],.33f,1f)) else olive
+        var best = .12f
+        var hue = -1f
+        for (i in 0..63) {
+            Color.colorToHSV(small.getPixel(i % 8, i / 8), hsv)
+            val vivid = hsv[1] * hsv[2]
+            if (vivid > best) { best = vivid; hue = hsv[0] }
+        }
+        return if (hue >= 0f) Color.HSVToColor(floatArrayOf(hue, .33f, 1f)) else olive
     }
 
     private fun blend(a: Int, b: Int, t: Float): Int {
@@ -139,7 +181,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         previousCover = from
         coverAlpha = 0
         val transition = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 150L
+            duration = 220L
             addUpdateListener {
                 val t = it.animatedFraction
                 coverAlpha = (255*t).roundToInt()
@@ -204,6 +246,11 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         displayTitle=""; displayArtist=""
         cancelAnimation()
         cancelCover()
+        labelAnimator?.cancel()
+        labels = 1f
+        pressAnimator?.cancel()
+        pressed = 0f
+        direction = 1
         source = null
         removeCallbacks(redraw)
         cancelGestures()
@@ -300,6 +347,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     private fun skip(next: Boolean) {
         if (!supports(if (next) PS.ACTION_SKIP_TO_NEXT else PS.ACTION_SKIP_TO_PREVIOUS)) return
         val controls = session?.transportControls ?: return
+        direction = if (next) 1 else -1
         if (next) controls.skipToNext() else controls.skipToPrevious()
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
     }
@@ -318,7 +366,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             startX=e.x
             down=e.y
             control=open && !animating && down>=topBar+104*d
+            if (control) press(if (e.x<width*.35f) -1 else if (e.x>width*.65f) 1 else 0, true)
         }
+        if (pressed > 0f || pressAnimator?.isRunning == true)
+            if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) press(pressedAt, false)
         if (e.action == MotionEvent.ACTION_UP && abs(e.x-startX) > max(36*d, abs(e.y-down))) {
             cancelGestures()
             val next = e.x < startX
@@ -366,6 +417,12 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         artRect.set(x-r,y-r,x+r,y+r)
         drawLayers()
         restore()
+        // Black artwork would otherwise dissolve into the black panel.
+        ink.color = 0x33ffffff
+        ink.style = Paint.Style.STROKE
+        ink.strokeWidth = 1f
+        drawCircle(x, y, r-.5f, ink)
+        ink.style = Paint.Style.FILL
     }
 
     override fun onDetachedFromWindow() {
@@ -382,13 +439,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         val mid=w/2
         val cy=h/2
         ink.color=Color.BLACK
-        drawRoundRect(mid-72,cy-20,mid+72,cy+20,20f,20f,ink)
         val half = 72 + (mid - 72) * zoom
         val bottom = cy + 20 + (h + 175 - cy - 20) * zoom
-        if (zoom > 0f) {
-            val radius = 20 + 12 * zoom
-            drawRoundRect(mid-half,cy-20+20*zoom,mid+half,bottom,radius,radius,ink)
-        }
+        val radius = 20 + 14 * zoom
+        drawRoundRect(mid-half,cy-20,mid+half,bottom,radius,radius,ink)
         val now = SystemClock.elapsedRealtime()
         if (otherActivities > 0) {
             ink.color = olive
@@ -397,9 +451,12 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         val details = PanelMotion.detailsAlpha(zoom)
         if (details < 255) {
             val moving = state.playing && ValueAnimator.areAnimatorsEnabled()
-            ink.color = olive
+            ink.color = accent
             ink.alpha = 255 - details
-            for (i in 0..4) {
+            if (!state.playing) {
+                drawRoundRect(mid+42,cy-6,mid+46,cy+6,1.5f,1.5f,ink)
+                drawRoundRect(mid+50,cy-6,mid+54,cy+6,1.5f,1.5f,ink)
+            } else for (i in 0..4) {
                 val a = if(moving) 6+4*sin(now/180.0+i*1.8).toFloat() else 4f
                 drawRoundRect(mid+37+i*5,cy-a,mid+40+i*5,cy+a,2f,2f,ink)
             }
@@ -421,16 +478,23 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         save()
         scale(contentScale, contentScale, textX, 8f)
         ink.textAlign=Paint.Align.LEFT
-        ink.typeface=Typeface.DEFAULT_BOLD
-        ink.textSize=18f
-        ink.color=Color.WHITE
-        ink.alpha=details
-        drawText(displayTitle,textX,37f,ink)
-        ink.typeface=Typeface.DEFAULT
-        ink.textSize=14f
-        ink.color=Color.LTGRAY
-        ink.alpha=details
-        drawText(displayArtist,textX,59f,ink)
+        fun names(first: String, second: String, shift: Float, opacity: Float) {
+            ink.typeface=Typeface.DEFAULT_BOLD
+            ink.textSize=18f
+            ink.color=Color.WHITE
+            ink.alpha=(details*opacity).roundToInt()
+            drawText(first,textX+shift,37f,ink)
+            ink.typeface=Typeface.DEFAULT
+            ink.textSize=14f
+            ink.color=Color.LTGRAY
+            ink.alpha=(details*opacity).roundToInt()
+            drawText(second,textX+shift,59f,ink)
+        }
+        // Old names leave in 90 ms, new ones arrive from 60 ms, along the skip direction.
+        val leave = (labels*240f/90f).coerceIn(0f,1f)
+        val arrive = 1f - (1f - ((labels*240f-60f)/180f).coerceIn(0f,1f)).pow(3)
+        if (leave < 1f) names(oldTitle,oldArtist,-16f*direction*leave,1f-leave)
+        if (arrive > 0f) names(displayTitle,displayArtist,16f*direction*(1f-arrive),arrive)
         val pos=state?.let { LivePolicy.position(it.position,it.lastPositionUpdateTime,
             now,if(it.playing) it.playbackSpeed else 0f,duration) } ?: 0L
         val progress=if(duration>0) pos.toFloat()/duration else 0f
@@ -459,7 +523,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             // Composite the overlapping petals as a single shape during the fade.
             val layer = if (reveal < 1f) saveLayerAlpha(0f, y-31f, w, y+31f,
                 (255f * reveal).roundToInt()) else null
+            fun squeeze(button: Int) = if (pressedAt == button) 1f - .12f*pressed else 1f
             ink.color=if(canToggle()) accent else Color.GRAY
+            save()
+            scale(squeeze(0),squeeze(0),mid,y)
             save()
             translate(mid,y)
             drawPath(petals,ink)
@@ -477,13 +544,17 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
                 drawRoundRect(mid-8,y-10,mid-2,y+10,2f,2f,ink)
                 drawRoundRect(mid+2,y-10,mid+8,y+10,2f,2f,ink)
             } else triangle(mid,1f)
+            restore()
             for(i in -1..1 step 2) {
                 val dir=i.toFloat()
                 val x=mid+dir*w*.29f
                 ink.color=if(supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT))
                     Color.WHITE else Color.DKGRAY
+                save()
+                scale(squeeze(i),squeeze(i),x,y)
                 triangle(x,dir)
                 drawRect(x+dir*10-2,y-10,x+dir*10+2,y+10,ink)
+                restore()
             }
             if (layer != null) restoreToCount(layer)
         }

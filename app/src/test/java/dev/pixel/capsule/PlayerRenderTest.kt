@@ -94,7 +94,7 @@ class PlayerRenderTest {
             check(red.first == Color.RED && Color.red(red.second) > Color.blue(red.second))
             track(Color.BLUE)
             val first = checkNotNull(fade())
-            check(first.duration == 150L && render() == red)
+            check(first.duration == 220L && render() == red)
             first.setCurrentFraction(.5f)
             val mixed = render()
             check(Color.red(mixed.first) in 120..135 && Color.blue(mixed.first) in 120..135)

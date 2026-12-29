@@ -62,6 +62,7 @@ class ActivityPanel(
     private var progress = 0f
     private var animator: ValueAnimator? = null
     private var tracking = false
+    private var pressed: String? = null
     private var startX = 0f
     private var startY = 0f
     var topBar = 0
@@ -157,7 +158,11 @@ class ActivityPanel(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val item = current ?: return false
-        if (event.actionMasked != MotionEvent.ACTION_MOVE) removeCallbacks(hold)
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) {
+            removeCallbacks(hold)
+            pressed = if (event.actionMasked == MotionEvent.ACTION_DOWN) buttonAt(event.x, event.y, item) else null
+            invalidate()
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
                 tracking = false
@@ -199,11 +204,12 @@ class ActivityPanel(
         return true
     }
 
-    private fun Canvas.symbol(item: LiveItem, x: Float, y: Float, size: Float) {
+    private fun Canvas.symbol(item: LiveItem, x: Float, y: Float, size: Float, opacity: Int = 255) {
         save()
         translate(x,y)
         scale(size,size)
         ink.color = olive
+        ink.alpha = opacity
         ink.style = Paint.Style.STROKE
         ink.strokeWidth = 2f
         when (item.kind) {
@@ -275,6 +281,10 @@ class ActivityPanel(
     private fun Canvas.button(left: Float, right: Float, text: String, primary: Boolean) {
         ink.color = if (primary) olive else surface
         drawRoundRect(left,107f,right,155f,24f,24f,ink)
+        if (pressed != null && pressed == current?.let { buttonAt((left+right)/2*dp, topBar+131f*dp, it) }) {
+            ink.color = if (primary) 0x33000000 else 0x33ffffff
+            drawRoundRect(left,107f,right,155f,24f,24f,ink)
+        }
         label(text,(left+right)/2,136f,15f,right-left-22,if (primary) Color.BLACK else olive,true)
     }
 
@@ -329,17 +339,15 @@ class ActivityPanel(
         val half = rest + (mid-rest)*progress
         val bottom = cy+20 + (h+175-cy-20)*progress
         ink.color = Color.BLACK
-        drawRoundRect(mid-rest,cy-20,mid+rest,cy+20,20f,20f,ink)
-        if (progress > 0f) {
-            val r = 20 + 12*progress
-            drawRoundRect(mid-half,cy-20+20*progress,mid+half,bottom,r,r,ink)
-        }
-        if (!hidden) symbol(item,mid-48,cy,1f)
+        val r = 20 + 14*progress
+        drawRoundRect(mid-half,cy-20,mid+half,bottom,r,r,ink)
+        val reveal = PanelMotion.detailsAlpha(progress)
+        if (!hidden && reveal < 255) symbol(item,mid-48,cy,1f,255-reveal)
         if (multiple) {
             ink.color = olive
+            ink.alpha = 255-reveal
             drawCircle(mid-30,cy,2.5f,ink)
         }
-        val reveal = PanelMotion.detailsAlpha(progress)
         if (reveal < 255 && !hidden) {
             label(item.short,mid+44,cy+5,14f,46f,Color.argb(255-reveal,214,229,168),true)
         }

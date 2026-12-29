@@ -20,12 +20,12 @@ object Messages {
 
     private val seen = mutableMapOf<String, Pair<Long, Int>>()
 
-    // Telegram may repost other chats together with a new message. Show each message once, while it is new.
+    // Pushes can arrive minutes late. Telegram may also repost other chats together with a new message. Show each message once, while it is new.
     fun fresh(message: Message, now: Long = System.currentTimeMillis()): Boolean {
         val stamp = message.time to message.item.value.hashCode()
         val last = seen[message.key]
         // Telegram times have one-second precision, so equal times still need the text compared.
-        if (now - message.time > 60_000L || last == stamp || (last != null && message.time < last.first)) return false
+        if (now - message.time > 300_000L || last == stamp || (last != null && message.time < last.first)) return false
         seen[message.key] = stamp
         return true
     }

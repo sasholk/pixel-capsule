@@ -137,7 +137,7 @@ class SourcesTest {
         val message = checkNotNull(Messages.read(post("org.telegram.messenger")))
         check(message.item.title == "Друг" && message.item.value == "Кава?" && message.item.short == "TG")
         check(message.time == 1L)
-        check(!Messages.fresh(message, 61_000L + 1))
+        check(!Messages.fresh(message, 300_002L))
         check(Messages.fresh(message, 2L))
         check(!Messages.fresh(message, 3L))
         check(Messages.fresh(Message(message.key, 1L, message.item.copy(value = "І ще"), null), 3L))

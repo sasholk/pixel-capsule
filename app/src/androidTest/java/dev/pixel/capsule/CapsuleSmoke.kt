@@ -748,6 +748,15 @@ class CapsuleSmoke : Instrumentation() {
             screen("31-gym-chart", "Важче на 5 кг")
             open(GymHistoryActivity::class.java)
             screen("31-gym-history", "підходів 4")
+            press("45 × 11")
+            screen("31-gym-fix", "Видалити підхід")
+            check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("11").first { it.isEditable }.performAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "9")
+                })) { "Repetitions were not typed" }
+            press("Зберегти")
+            await("set fixed") { Workout.book(ctx).exercises.first { it.name == "Станок А" }.sessions.last().sets[0] == GymSet(45.0, 9) }
+            screen("31-gym-fixed", "45 × 9")
             press("Видалити тренування")
             screen("31-gym-delete", "Скасувати")
             press("Видалити")

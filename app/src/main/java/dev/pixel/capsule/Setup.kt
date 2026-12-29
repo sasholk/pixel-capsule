@@ -77,13 +77,15 @@ abstract class OliveActivity : Activity() {
 
     protected fun confirm(title: String, text: String, action: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(text)
-            .setPositiveButton("Видалити") { _, _ -> action() }.setNegativeButton("Скасувати", null).show().apply {
-                window?.setBackgroundDrawable(shape(inner, 28))
-                for (which in intArrayOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) getButton(which).apply {
-                    isAllCaps = false
-                    setTextColor(olive)
-                }
-            }
+            .setPositiveButton("Видалити") { _, _ -> action() }.setNegativeButton("Скасувати", null).show().dress()
+    }
+
+    protected fun AlertDialog.dress() {
+        window?.setBackgroundDrawable(shape(inner, 28))
+        for (which in intArrayOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) getButton(which)?.apply {
+            isAllCaps = false
+            setTextColor(olive)
+        }
     }
 
     /** Animates the next change of size or visibility inside [root]. */
@@ -338,7 +340,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.19", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.20", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

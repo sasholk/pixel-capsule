@@ -96,6 +96,18 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
         if (d != day) it else it.copy(exercises = it.exercises.filterIndexed { i, _ -> i != index })
     })
 
+    /** Changes or, without [set], removes one recorded set. Null when [session] is no longer in this book. */
+    fun fix(session: GymSession, at: Int, set: GymSet?): GymBook? {
+        if (at !in session.sets.indices || exercises.none { e -> e.sessions.any { it === session } }) return null
+        val sets = session.sets.toMutableList().apply { if (set == null) removeAt(at) else this[at] = set }
+        return copy(days = days.map { day ->
+            day.copy(exercises = day.exercises.map { e ->
+                if (e.sessions.none { it === session }) e
+                else e.copy(sessions = e.sessions.mapNotNull { if (it !== session) it else it.copy(sets = sets).takeIf { sets.isNotEmpty() } })
+            })
+        })
+    }
+
     fun removeVisit(date: String) = copy(days = days.map { day ->
         day.copy(exercises = day.exercises.map { e -> e.copy(sessions = e.sessions.filter { it.date != date }) })
     })

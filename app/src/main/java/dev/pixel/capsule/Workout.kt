@@ -45,6 +45,21 @@ object Workout {
         touch(context)
     }
 
+    /** Corrects one recorded set. False when the records have changed meanwhile. */
+    fun fix(context: Context, session: GymSession, at: Int, set: GymSet?): Boolean {
+        val book = book(context).fix(session, at, set) ?: return false
+        val typing = Triple(edited, draft, extra)
+        save(context, book)
+        // An old workout has nothing to do with the numbers being typed in the capsule now.
+        if (session.date != date(context)) {
+            edited = typing.first
+            draft = typing.second
+            extra = typing.third
+            touch(context)
+        }
+        return true
+    }
+
     private fun touch(context: Context) =
         context.prefs.edit().putLong("gym", context.prefs.getLong("gym", 0L) + 1).apply()
 
@@ -102,7 +117,7 @@ object Workout {
 
     /** The order counts exercises really done today, whatever the list says. */
     private fun place(context: Context, exercise: Exercise, date: String): Int =
-        exercise.on(date)?.place ?: (book(context).exercises.count { it.on(date) != null } + 1)
+        exercise.on(date)?.place ?: book(context).exercises.mapNotNull { it.on(date)?.place }.let { maxOf(it.size, it.maxOrNull() ?: 0) + 1 }
 
     /** Records without the workout that is still going on, so half of it is not judged. */
     fun finished(context: Context) = date(context)?.let { book(context).removeVisit(it) } ?: book(context)

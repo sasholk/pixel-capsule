@@ -1,6 +1,7 @@
 package dev.pixel.capsule
 
 import android.animation.ValueAnimator
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -486,16 +487,84 @@ class GymHistoryActivity : GymScreen() {
         draw()
     }
 
+    private fun edit(e: Exercise, session: GymSession, at: Int) {
+        val old = session.sets[at]
+        val laps = e.load == Load.LAPS
+        lateinit var weight: EditText
+        var reps: EditText? = null
+        fun load() = weight.text.toString().replace(',', '.').toDoubleOrNull()
+            ?.takeIf { it < 1000 && (it > 0 || e.load != Load.LAPS) }?.let { Math.round(it * 100) / 100.0 }
+        fun count() = reps?.let { it.text.toString().toIntOrNull()?.takeIf { n -> n > 0 } } ?: old.reps.takeIf { laps }
+        // An untouched field may show a shortened number, and the record must keep the whole one.
+        var shown = "" to ""
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+            row().apply {
+                weight = number(if (laps) "Кола" else "${e.load.label}, кг", GymBook.number(old.weight), 6, View.generateViewId()).apply {
+                    // A comma is the decimal key of the Ukrainian keyboard.
+                    if (!laps) keyListener = android.text.method.DigitsKeyListener.getInstance("0123456789.,")
+                }
+                if (!laps) reps = number("Повторень", "${old.reps}", 3, View.generateViewId())
+            }
+            row().apply {
+                for ((sign, up) in listOf("−" to false, "+" to true)) button(sign) {
+                    weight.setText(GymBook.number(e.step(load() ?: old.weight, up)))
+                }.contentDescription = (if (up) "Більше: " else "Менше: ") + if (laps) "кола" else "вага"
+                reps?.let { field ->
+                    for ((sign, by) in listOf("−" to -1, "+" to 1)) button(sign) {
+                        field.setText("${((count() ?: old.reps) + by).coerceIn(1, 999)}")
+                    }.contentDescription = (if (by > 0) "Більше: " else "Менше: ") + "повторення"
+                }
+            }
+        }
+        shown = "${weight.text}" to "${reps?.text}"
+        val dialog = AlertDialog.Builder(this).setTitle("${e.name}, підхід ${at + 1}").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Зберегти", null).setNegativeButton("Скасувати", null)
+            .setNeutralButton("Видалити підхід") { _, _ ->
+                confirm("Видалити підхід ${GymText.set(e, old)}?", "${e.name}, ${date(session.date, "d MMMM")}. " + when {
+                    session.sets.size > 1 -> "Решта підходів залишиться."
+                    session.memo.isEmpty() -> "Це єдиний підхід вправи того дня."
+                    else -> "Це єдиний підхід вправи того дня. Разом із ним зникне примітка: ${session.memo}"
+                }) {
+                    fix(session, at, null)
+                }
+            }.show()
+        dialog.dress()
+        // Its own listener keeps the dialog open until both numbers make sense.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val kg = if ("${weight.text}" == shown.first) old.weight else load()
+            val times = if ("${reps?.text}" == shown.second) old.reps else count()
+            if (kg == null) weight.error = "Перевір число"
+            if (times == null) reps?.error = "Від 1 до 999"
+            if (kg == null || times == null) return@setOnClickListener
+            dialog.dismiss()
+            if (kg != old.weight || times != old.reps) fix(session, at, old.copy(weight = kg, reps = times))
+        }
+    }
+
+    private fun fix(session: GymSession, at: Int, set: GymSet?) {
+        if (!Workout.fix(this, session, at, set)) Toast.makeText(this, "Записи щойно змінилися. Спробуй ще раз.", Toast.LENGTH_LONG).show()
+        draw()
+    }
+
     private fun draw() {
         body.removeAllViews()
         val visits = Workout.book(this).visits()
         if (visits.isEmpty()) body.card { line(GymText.NO_VISITS) }
+        else body.line("Помилка в записі? Торкнися підходу, щоб виправити його.", 15f)
         for (visit in visits) body.card {
             line(date(visit.date, "d MMMM, EEEE"), 20f, mainText)
             line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}")
             visit.done.forEachIndexed { i, (exercise, session) ->
                 line("${i + 1}. ${exercise.name}", 16f, mainText)
-                line(GymText.sets(session), 14f)
+                session.sets.indices.chunked(4).forEach { line ->
+                    row().apply {
+                        for (at in line) button(GymText.set(exercise, session.sets[at])) { edit(exercise, session, at) }.contentDescription =
+                            "${exercise.name}, підхід ${at + 1}: ${GymText.set(exercise, session.sets[at])}. Виправити"
+                        repeat(4 - line.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(8) }) }
+                    }
+                }
             }
             button("Видалити тренування") {
                 val title = date(visit.date, "d MMMM")

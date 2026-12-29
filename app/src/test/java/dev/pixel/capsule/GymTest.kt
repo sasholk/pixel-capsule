@@ -232,6 +232,38 @@ class GymTest {
         assertEquals(true, days[22])
     }
 
+    @Test fun fixingOneSetTouchesNothingElse() {
+        val text = "# День\nА\n40х10+3 // 40х10+3 | місце 1 | 2026-12-01 | важче | болить плече\n40х10+3 // 40х10+3 | місце 1 | 2026-12-03\nБ | кола\n6х10 | місце 2 | 2026-12-03"
+        val book = GymBook.read(text)
+        val session = book.exercises[0].sessions[0]
+        val fixed = book.fix(session, 1, session.sets[1].copy(weight = 42.5, reps = 9))!!
+        assertEquals(book.write().replaceFirst("// 40х10+3", "// 42.5х9+3"), fixed.write())
+        assertEquals(fixed, GymBook.read(fixed.write()))
+        assertNull("The capsule has replaced this session meanwhile", fixed.fix(session, 0, null))
+        assertEquals(book.write().replaceFirst("40х10+3 // 40х10+3", "40х10+3"), book.fix(session, 0, null)!!.write())
+        val laps = book.exercises[1].sessions[0]
+        val removed = book.fix(laps, 0, null)!!
+        assertEquals(listOf(2, 0), removed.exercises.map { it.sessions.size })
+        assertEquals(removed, GymBook.read(removed.write()))
+    }
+
+    @Test fun fixingDuringAWorkoutKeepsItsState() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 | місце 1 | 2026-01-03\nБ\n20х10\nВ\n30х10"))
+        Workout.start(context, 0)
+        Workout.command(context, "w+")
+        val typed = Workout.card(context)!!.current
+        assertTrue(Workout.fix(context, Workout.book(context).exercises[0].sessions[0], 0, GymSet(40.0, 8)))
+        assertEquals(typed, Workout.card(context)!!.current)
+        Workout.command(context, "ok")
+        Workout.select(context, 1)
+        Workout.command(context, "ok")
+        fun today(index: Int) = Workout.today(context, Workout.book(context).exercises[index])!!
+        assertTrue(Workout.fix(context, today(0), 0, null))
+        Workout.select(context, 2)
+        Workout.command(context, "ok")
+        assertEquals(listOf(2, 3), listOf(today(1).place, today(2).place))
+    }
+
     @Test fun finishedWorkoutHasAResult() {
         fun done(e: Exercise, weight: Double, date: String, place: Int) =
             e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))

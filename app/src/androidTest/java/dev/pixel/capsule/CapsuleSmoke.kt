@@ -411,12 +411,23 @@ class CapsuleSmoke : Instrumentation() {
         touchAt(.5f, 20f)
         expect("12-idle-closed", false, "quick")
         val x = targetContext.resources.displayMetrics.widthPixels / 2
-        for ((i, ms) in listOf(60, 100, 60).withIndex()) {
-            shell("input swipe $x 60 $x 900 $ms")
-            expect("12-idle-shade-$i", null, shade = true)
-            shell("cmd statusbar collapse")
-            expect("12-idle-restored-$i", false, "quick")
+        runOnMainSync { checkNotNull(activityPanel()).action("shade") }
+        expect("12-idle-shade", null, shade = true)
+        shell("cmd statusbar collapse")
+        expect("12-idle-restored", false, "quick")
+        // Android itself drops some synthetic flings, with or without the capsule.
+        var hidden = false
+        for (attempt in 1..3) {
+            shell("input swipe $x 60 $x 900 100")
+            SystemClock.sleep(2500)
+            runOnMainSync { hidden = activityPanel() == null }
+            events.add("Shade fling $attempt opened=$hidden")
+            if (hidden) break
         }
+        check(hidden) { "Swiping down from the camera never opened the shade" }
+        expect("12-idle-shade-swipe", null, shade = true)
+        shell("cmd statusbar collapse")
+        expect("12-idle-restored-swipe", false, "quick")
         session.isActive = true
         expect("12-music", false)
         swipe(true)

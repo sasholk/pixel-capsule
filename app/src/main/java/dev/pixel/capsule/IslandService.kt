@@ -20,7 +20,10 @@ import android.view.accessibility.AccessibilityEvent
 
 class IslandService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java)!! }
-    private val view by lazy { Player(this, ::resize).also { it.cycle = ::cycle } }
+    private val view: Player by lazy { Player(this, ::resize).also {
+        it.cycle = ::cycle
+        it.dismiss = { music.dismissPaused() }
+    } }
     private val panel by lazy { ActivityPanel(this, ::resize, ::cycle, ::act) }
     private val connections by lazy { Connections(this, ::connection) }
     private val handler = Handler(Looper.getMainLooper())
@@ -30,6 +33,7 @@ class IslandService : AccessibilityService() {
     private var panelAttached = false
     private var selected = ""
     private var pinned: String? = null
+    private var quickUntil = 0L
     private var prioritizeFlash = false
     private var completed = false
     private var message: Message? = null
@@ -37,7 +41,7 @@ class IslandService : AccessibilityService() {
     private var hiddenOutage: Outage? = null
     private var choices = emptyList<LiveItem>()
     private var awake = true
-    private val music by lazy { Music(this, ::show, ::musicStopped) }
+    private val music: Music by lazy { Music(this, ::show, ::musicStopped).also { it.holding = { attached && view.open } } }
     private var bound = false
     private var attached = false
     private var exiting = false
@@ -133,15 +137,18 @@ class IslandService : AccessibilityService() {
 
     private fun readingMessage() = panelAttached && panel.open && selected == "message"
 
+    // An event must not replace a card under the user's finger.
+    private fun cardOpen() = (panelAttached && panel.open) || (attached && view.open)
+
     private fun flash(item: LiveItem, ms: Long) {
-        if (readingMessage()) return
+        if (cardOpen()) return
         prioritizeFlash = true
         events[item.kind] = item to (SystemClock.elapsedRealtime() + ms)
     }
 
     private fun receive(next: Message) {
         // Never swap the chat under an open card or reply: the text must go where the user is looking.
-        if (!allowed() || readingMessage() || ReplyActivity.active) return
+        if (!allowed() || cardOpen() || ReplyActivity.active) return
         message = next
         flash(next.item, 5000L)
         render()
@@ -169,6 +176,7 @@ class IslandService : AccessibilityService() {
         if (choices.size < 2) return
         prioritizeFlash = false
         pinned = Activities.cycle(choices, selected, step)
+        quickUntil = SystemClock.elapsedRealtime() + 5000L
         render()
     }
 
@@ -233,7 +241,13 @@ class IslandService : AccessibilityService() {
             Activities.quick(clocks.any { it.kind == "timer" })
         val nextTick = if (clocks.any { it.running }) 1000L
             else if (Grid.configured(this)) 30_000L else Long.MAX_VALUE
-        val delay = minOf(nextTick, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
+        // A stray swipe must not hide the real activity behind quick actions for long.
+        if (pinned == "quick") {
+            if (panelAttached && panel.open) quickUntil = now + 5000L
+            else if (now >= quickUntil) pinned = null
+        }
+        val back = if (pinned == "quick") quickUntil - now else Long.MAX_VALUE
+        val delay = minOf(nextTick, back, events.values.minOfOrNull { it.second - now } ?: Long.MAX_VALUE)
         if (delay != Long.MAX_VALUE) handler.postDelayed(tick, delay)
         if (choices.size == 1 || choices.none { it.kind == pinned }) pinned = null
         if (flashes.isEmpty()) prioritizeFlash = false

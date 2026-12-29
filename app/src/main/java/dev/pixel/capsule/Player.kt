@@ -3,6 +3,7 @@ package dev.pixel.capsule
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
@@ -269,9 +270,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     }
     private val touch = GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
         override fun onDown(e:MotionEvent)=true
-        override fun onDoubleTap(e:MotionEvent):Boolean { toggle(); return true }
-        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {
-            if(!open) userExpand(true) else if(e.y<topBar) userExpand(false)
+        override fun onSingleTapUp(e:MotionEvent):Boolean {
+            if(!open) userExpand(true)
+            else if(e.y<topBar) userExpand(false)
+            else if(!animating && e.x<96*d && e.y<topBar+100*d) openPlayer()
             return true
         }
         override fun onLongPress(e:MotionEvent) {
@@ -280,13 +282,28 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             context.startActivity(Intent(context,QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-    })
+    }).apply { setOnDoubleTapListener(null) }
+
+    private fun openPlayer() {
+        val controller = session ?: return
+        userExpand(false)
+        val allow = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+        val sent = controller.sessionActivity?.let {
+            runCatching { it.send(context, 0, null, null, null, null, allow) }.isSuccess
+        } ?: false
+        if (!sent) context.packageManager.getLaunchIntentForPackage(controller.packageName)?.let {
+            context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     private fun skip(next: Boolean) {
         if (!supports(if (next) PS.ACTION_SKIP_TO_NEXT else PS.ACTION_SKIP_TO_PREVIOUS)) return
         val controls = session?.transportControls ?: return
         if (next) controls.skipToNext() else controls.skipToPrevious()
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
     }
+    var dismiss: (() -> Unit)? = null
     var cycle: ((Int) -> Unit)? = null
     var otherActivities = 0
         set(value) {
@@ -312,7 +329,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             return true
         }
         if(e.action==MotionEvent.ACTION_UP && abs(e.y-down)>36*d) {
-            userExpand(e.y>down)
+            if (!open && e.y<down && state?.state == PS.STATE_PAUSED) dismiss?.invoke() else userExpand(e.y>down)
             val cancel=MotionEvent.obtain(e)
             cancel.action=MotionEvent.ACTION_CANCEL
             touch.onTouchEvent(cancel)

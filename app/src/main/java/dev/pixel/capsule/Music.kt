@@ -8,6 +8,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
@@ -35,7 +36,10 @@ val PlaybackState?.playing: Boolean get() = this?.state == PlaybackState.STATE_P
 
 class Music(context: Context, private val emit: (MediaController?) -> Unit, private val remove: () -> Unit) {
     // Only same-process instrumentation in a debuggable APK can opt into a local fixture.
-    companion object { @Volatile internal var allowTestSession = false }
+    companion object {
+        @Volatile internal var allowTestSession = false
+        @Volatile internal var pauseLinger = 5 * 60_000L
+    }
     private val self = context.packageName
     private val debuggable = context.applicationInfo.flags and
         android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -65,6 +69,30 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
         render()
     }
 
+    // Survives stop(), so closing the shade or unlocking brings a recently paused player back.
+    private var last: android.media.session.MediaSession.Token? = null
+    private var pausedAt = 0L
+    var holding: () -> Boolean = { false }
+    private val expirePause = Runnable { render() }
+
+    private fun paused(): MediaController? {
+        val controller = watched.firstOrNull { it.sessionToken == last } ?: return null
+        val state = controller.playbackState
+        if (state?.state != PlaybackState.STATE_PAUSED) return null
+        val now = SystemClock.elapsedRealtime()
+        if (pausedAt == 0L) pausedAt = state.lastPositionUpdateTime.takeIf { it in 1..now } ?: now
+        val left = pausedAt + pauseLinger - now
+        val held = holding()
+        if (left <= 0 && !held) return null
+        handler.postDelayed(expirePause, if (held) maxOf(left, 5000L) else left)
+        return controller
+    }
+
+    fun dismissPaused() {
+        last = null
+        render()
+    }
+
     private fun cancelTransition() {
         if (waiting) handler.removeCallbacks(expireTransition)
         waiting = false
@@ -73,7 +101,13 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
     private fun render() {
         if (!active) return
         // Keep paused controllers subscribed so playback can resume without a session change.
-        val next = LivePolicy.choose(watched, ::source) { it.playbackState.playing }
+        handler.removeCallbacks(expirePause)
+        val playing = LivePolicy.choose(watched, ::source) { it.playbackState.playing }
+        if (playing != null) {
+            last = playing.sessionToken
+            pausedAt = 0L
+        }
+        val next = playing ?: paused()
         if (next == null && displayed != null) {
             val current = watched.firstOrNull { it.sessionToken == displayed }
             when (current?.playbackState?.state) {
@@ -81,7 +115,7 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
                 PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
                 PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> {
                     // Keep the last rendered frame only for this session. Metadata bursts
-                    // must not extend the grace period. Real pauses always fall through.
+                    // must not extend the grace period.
                     if (!waiting) {
                         waiting = true
                         handler.postDelayed(expireTransition, 1500L)
@@ -118,6 +152,7 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
 
     fun stop() {
         cancelTransition()
+        handler.removeCallbacks(expirePause)
         displayed = null
         if (active) {
             active = false

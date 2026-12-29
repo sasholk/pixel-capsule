@@ -286,9 +286,12 @@ class CapsuleSmoke : Instrumentation() {
         shell("settings put secure accessibility_enabled 1")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPause() = playback(false)
+            override fun onPlay() = playback(true)
             override fun onSkipToNext() { skips.add(1) }
             override fun onSkipToPrevious() { skips.add(-1) }
         }, Handler(Looper.getMainLooper()))
+        session.setSessionActivity(android.app.PendingIntent.getActivity(targetContext, 7,
+            android.content.Intent(targetContext, QuickActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE))
         memory("start")
         track("Ранковий тест • Довга назва для перевірки", artwork)
         playback(true)
@@ -334,7 +337,9 @@ class CapsuleSmoke : Instrumentation() {
         expect("album-changed", true)
         memory("album_changed")
         tap(pause = true)
-        expect("03-paused", null)
+        expect("03-paused", true)
+        tap()
+        expect("03-paused-compact", false)
         playback(true)
         expect("04-resumed", false)
         // Pin both events to a single UI turn instead of racing a slow emulator clock.
@@ -359,7 +364,13 @@ class CapsuleSmoke : Instrumentation() {
         expect("08-quick-settings", null)
         playback(false)
         shell("cmd statusbar collapse")
-        expect("09-still-paused", null)
+        expect("09-still-paused", false)
+        Music.pauseLinger = 1L
+        playback(true)
+        expect("09-played", false)
+        playback(false)
+        expect("09-pause-expired", null)
+        Music.pauseLinger = 300_000L
         playback(true)
         expect("10-resumed", false)
         runOnMainSync {
@@ -409,6 +420,9 @@ class CapsuleSmoke : Instrumentation() {
         expect("12-swipe-to-quick", false, "quick")
         swipe(false)
         expect("12-swipe-back", false)
+        swipe(true)
+        expect("12-quick-again", false, "quick")
+        expect("12-music-returns", false)
         check(skips.isEmpty()) { "A compact swipe changed the track" }
         tap()
         expect("12-music-open", true)
@@ -422,7 +436,27 @@ class CapsuleSmoke : Instrumentation() {
         skipped("Next button", 1)
         touchAt(.21f, row)
         skipped("Previous button", -1)
+        // A double tap must never pause the music.
+        tap()
+        tap()
+        SystemClock.sleep(600)
+        check(session.controller.playbackState?.state == PlaybackState.STATE_PLAYING) { "Double tap paused" }
+        if (player()?.open != true) tap()
         expect("12-still-open", true)
+        // An event must not replace the open player.
+        runOnMainSync { checkNotNull(SessionAccess.posted)(Message("x", 1L, LiveItem("message", "Чат", "Текст"), null)) }
+        expect("12-event-ignored", true)
+        touchAt(.13f, row - 135f + 53f)
+        screen("12-opened-from-cover", "Швидкі дії")
+        shell("input keyevent KEYCODE_BACK")
+        expect("12-after-cover", false)
+        playback(false)
+        expect("12-paused", false)
+        val top = targetContext.resources.displayMetrics.widthPixels / 2
+        shell("input swipe $top 125 $top 5 80")
+        expect("12-paused-dismissed", false, "quick")
+        playback(true)
+        expect("12-played-again", false)
         session.isActive = false
         expect("12-idle-again", false, "quick")
     }

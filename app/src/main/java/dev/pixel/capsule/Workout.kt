@@ -14,6 +14,8 @@ object Workout {
     private var cached: GymBook? = null
     private var edited = -1
     private var draft: GymSet? = null
+    /** One more set than planned was asked for. */
+    private var extra = false
     private var tappedAt = -TAP_MS
     private var restEnd = -TAP_MS
 
@@ -39,6 +41,7 @@ object Workout {
         }
         cached = book
         clearDraft()
+        Backup.later(context)
         touch(context)
     }
 
@@ -80,6 +83,7 @@ object Workout {
         stopRest(context)
         context.prefs.edit().remove("gymDate").apply()
         touch(context)
+        Backup.now(context)
     }
 
     fun select(context: Context, index: Int, day: Int = day(context)) {
@@ -91,6 +95,7 @@ object Workout {
     private fun clearDraft() {
         edited = -1
         draft = null
+        extra = false
     }
 
     /** The order counts exercises really done today, whatever the list says. */
@@ -132,6 +137,18 @@ object Workout {
         if (day == day(context) && index < at) select(context, at - 1)
     }
 
+    /** An imported list may have another order, and the next set must not land in a different exercise. */
+    fun replace(context: Context, book: GymBook) {
+        val name = if (active(context)) list(context)[index(context)].name else null
+        save(context, book)
+        if (name == null || list(context).getOrNull(index(context))?.name == name) return
+        book.days.forEachIndexed { day, it ->
+            val index = it.exercises.indexOfFirst { e -> e.name == name }
+            if (index >= 0) return select(context, index, day)
+        }
+        finish(context)
+    }
+
     fun setHarder(context: Context, day: Int, index: Int, session: GymSession, harder: Boolean) =
         save(context, book(context).change(day, index) { e ->
             e.copy(sessions = e.sessions.map { if (it === session) it.copy(harder = harder) else it })
@@ -156,15 +173,30 @@ object Workout {
         val plan = plan(context, exercise)
         val editing = edited in done.indices
         val cursor = if (editing) edited else done.size
-        val over = cursor >= plan.size
+        val over = cursor >= plan.size && !extra
         val harder = session != null && exercise.harder(session, book(context).min)
-        return GymCard(exercise.name, List(maxOf(plan.size, done.size)) { done.getOrNull(it) ?: plan[it] },
+        return GymCard(exercise.name, List(maxOf(plan.size, done.size + if (extra) 1 else 0)) { done.getOrNull(it) ?: plan.getOrNull(it) ?: done.last() },
             done.size, cursor, exercise.load,
-            draft ?: if (editing) done[edited] else plan[cursor.coerceAtMost(plan.lastIndex)],
+            draft ?: if (editing) done[edited] else plan.getOrNull(cursor) ?: done.lastOrNull()?.copy(note = "") ?: plan.last(),
             basis(context, exercise)?.let(exercise::whole)?.sets?.getOrNull(cursor),
             Clocks.timerLeft(context)?.takeIf { resting(context) }?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
             if (over && session != null) exercise.next(session, harder) else null, harder,
-            editing, index > 0, index < list.lastIndex, over && following(context) == null)
+            editing, index > 0, index < list.lastIndex, over && following(context) == null, extra)
+    }
+
+    /** The set to do after the rest, for the places that show it as text. */
+    fun upcoming(context: Context): String? {
+        if (!active(context)) return null
+        val index = index(context)
+        fun left(at: Int): Pair<Exercise, GymSet>? {
+            val e = list(context)[at]
+            val done = today(context, e)?.sets.orEmpty()
+            val set = plan(context, e).getOrNull(done.size) ?: done.lastOrNull()?.takeIf { extra && at == index } ?: return null
+            return e to (draft?.takeIf { at == index && edited < 0 } ?: set)
+        }
+        val (exercise, set) = left(index) ?: following(context)?.let(::left) ?: return null
+        return "${exercise.name} · ${GymBook.number(set.weight)} ${exercise.load.unit}" +
+            if (exercise.load == Load.LAPS) "" else " × ${set.reps}"
     }
 
     fun item(context: Context): LiveItem? = card(context)?.let {
@@ -174,7 +206,7 @@ object Workout {
 
     /** The large button changes its meaning in place, so a second quick tap must not trigger the new one. */
     fun tap(context: Context, command: String) {
-        if (command == "ok" || command == "skip" || command == "following") {
+        if (command in listOf("ok", "skip", "following", "extra")) {
             val now = SystemClock.elapsedRealtime()
             if (now - tappedAt < TAP_MS || command == "ok" && now - restEnd in 0L..TAP_MS) return
             tappedAt = now
@@ -223,6 +255,11 @@ object Workout {
             }
             command == "harder" || command == "same" ->
                 return setHarder(context, day, index, session ?: return, command == "harder")
+            command == "extra" -> {
+                val on = !extra
+                clearDraft()
+                extra = on
+            }
             command == "more" -> startRest(context, (card.rest ?: 0) + 30)
             command == "skip" -> stopRest(context)
             command == "prev" && card.before -> return select(context, index - 1)

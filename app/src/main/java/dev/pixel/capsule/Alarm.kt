@@ -18,11 +18,14 @@ class Alarm : BroadcastReceiver() {
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
             enableVibration(true)
         })
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+        val rest = Workout.resting(context)
+        val open = PendingIntent.getActivity(context, if (rest) 1 else 0,
+            Intent(context, if (rest) GymActivity::class.java else MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
         manager.notify(ID, Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Час вийшов").setCategory(Notification.CATEGORY_ALARM)
+            .setContentTitle(if (rest) "Відпочинок закінчився" else "Час вийшов")
+            .setContentText(if (rest) Workout.upcoming(context) else null).setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(open).setAutoCancel(true).build())
     }
 

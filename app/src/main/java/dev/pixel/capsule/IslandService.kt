@@ -68,13 +68,16 @@ class IslandService : AccessibilityService() {
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest" -> {}
+            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest",
+            "copyUri", "copyAt", "copyHash", "copyFailed" -> {}
             else -> sync()
         }
     }
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context:Context, intent:Intent) {
             awake = intent.action != Intent.ACTION_SCREEN_OFF
+            // Timers of this process stop while the phone sleeps.
+            if (!awake) Backup.now(this@IslandService)
             sync()
         }
     }
@@ -94,6 +97,7 @@ class IslandService : AccessibilityService() {
                 if (message?.key == key && !readingMessage()) dropMessage()
             }
             bound = true
+            Backup.now(this)
         }
         sync()
     }
@@ -209,7 +213,7 @@ class IslandService : AccessibilityService() {
         } else if (selected == "gym") {
             if (command == "list") {
                 panel.collapse()
-                startActivity(Intent(this, GymActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                startActivity(Intent(this, GymActivity::class.java).putExtra("capsule", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } else Workout.tap(this, command)
         } else if (command == "act") {
             ReplyActivity.pending = message ?: return

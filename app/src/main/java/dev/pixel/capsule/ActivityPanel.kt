@@ -409,8 +409,9 @@ class ActivityPanel(
                 label("Наступного разу " + card.next.joinToString(" · ") { GymBook.number(it.weight) },mid,122f,16f,w-40,Color.WHITE,true)
                 tile(16f,138f,mid-3,188f,"Важче","harder",card.harder)
                 tile(mid+3,138f,w-16,188f,"Так само","same",!card.harder)
-                if (rest != null) tile(16f,238f,96f,290f,GymBook.clock(rest),"more")
-                tile(if (rest != null) 104f else 16f,238f,w-16,290f,if (card.finish) "Завершити" else "Наступна вправа","following",true,17f)
+                if (rest != null) label("Відпочинок ${GymBook.clock(rest)}",mid,219f,16f,w-40,muted,true)
+                tile(16f,238f,w*.4f,290f,"Ще підхід","extra")
+                tile(w*.4f+8,238f,w-16,290f,if (card.finish) "Завершити" else "Наступна вправа","following",true,17f)
             }
             rest != null && !card.editing -> {
                 label(GymBook.clock(rest),mid,172f,68f,w-60,Color.WHITE,true)
@@ -429,7 +430,8 @@ class ActivityPanel(
                     stepper(mid+5,w-16,"${card.current.reps}",card.was?.let { "повторень, було ${it.reps}" } ?: "повторень","r")
                 }
                 if (card.editing) tile(16f,238f,mid-4,290f,"Видалити","drop")
-                tile(if (card.editing) mid+4 else 16f,238f,w-16,290f,if (card.editing) "Зберегти" else "Готово","ok",true,17f)
+                else if (card.extra) tile(16f,238f,mid-4,290f,"Не треба","extra")
+                tile(if (card.editing || card.extra) mid+4 else 16f,238f,w-16,290f,if (card.editing) "Зберегти" else "Готово","ok",true,17f)
             }
         }
     }

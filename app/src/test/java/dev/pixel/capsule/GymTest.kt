@@ -142,6 +142,74 @@ class GymTest {
         assertEquals(2, Workout.card(context)!!.done)
     }
 
+    @Test fun oneMoreSet() {
+        Workout.save(context, GymBook.read("# Д\nПерша\n20х12\nДруга | противага\n30х12"))
+        Workout.start(context, 0)
+        fun card() = Workout.card(context)!!
+        fun send(vararg commands: String) = commands.forEach { Workout.command(context, it) }
+        assertEquals("Перша · 22.5 кг × 12", Workout.upcoming(context))
+        send("ok")
+        assertEquals("Друга · 25 кг противаги × 12", Workout.upcoming(context))
+        shot("over-rest")
+        send("extra")
+        assertNull(card().next)
+        assertEquals(2, card().sets.size)
+        assertEquals("Перша · 22.5 кг × 12", Workout.upcoming(context))
+        send("extra")
+        assertNotNull(card().next)
+        send("skip", "extra", "r-")
+        shot("extra")
+        send("ok")
+        assertNotNull(card().next)
+        assertEquals(listOf(GymSet(22.5, 12), GymSet(22.5, 11)), Workout.book(context).exercises[0].sessions.last().sets)
+        send("following", "ok")
+        assertNull(Workout.upcoming(context))
+    }
+
+    @Test fun restoringIsHonest() {
+        val now = GymBook.read("# Д\nА\n20х12 | місце 1 | 2026-12-29")
+        assertEquals(1, now.missing(GymBook.read("# Д\nА\n10х12\n15х12")))
+        assertEquals(0, now.missing(GymBook.read("# Д\nА\n10х12\n20х12 | 2026-12-29")))
+        Workout.save(context, GymBook.read("# Д\nА\n10х12\nБ\n20х12"))
+        Workout.start(context, 0)
+        Workout.replace(context, GymBook.read("# Г\nВ\n5х5\n# Д\nБ\n20х12\nА\n10х12"))
+        assertEquals("А", Workout.card(context)!!.name)
+        Workout.replace(context, GymBook.read("# Г\nВ\n5х5"))
+        assertFalse(Workout.active(context))
+    }
+
+    @Test fun copyFollowsTheRecords() {
+        val file = File(context.cacheDir, "copy.txt").apply { writeText("x".repeat(5000)) }
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun settle(what: String, ready: () -> Boolean) {
+            repeat(200) { main.idle(); if (ready()) return; Thread.sleep(10) }
+            fail(what)
+        }
+        Workout.save(context, GymBook.read(notes))
+        val older = File(context.cacheDir, "older.txt").apply { writeText("# Д\nСтара\n10х12\n15х12") }
+        var refused = false
+        Backup.choose(context, android.net.Uri.fromFile(older)) { refused = true }
+        settle("older copy refused") { refused }
+        assertEquals("# Д\nСтара\n10х12\n15х12", older.readText())
+        assertNull(Backup.chosen(context))
+        Backup.choose(context, android.net.Uri.fromFile(file)) { fail() }
+        settle("first copy") { file.readText() == Workout.book(context).write() && context.prefs.getLong("copyAt", 0) > 0 }
+        Workout.start(context, 0)
+        Workout.command(context, "ok")
+        assertNotEquals(Workout.book(context).write(), file.readText())
+        // Nobody finished the workout by hand.
+        main.idleFor(6, java.util.concurrent.TimeUnit.MINUTES)
+        settle("quiet copy") { file.readText() == Workout.book(context).write() }
+        val good = file.readText()
+        Workout.save(context, GymBook())
+        Backup.now(context)
+        Thread.sleep(100)
+        assertEquals(good, file.readText())
+        Workout.save(context, GymBook.read(good))
+        Backup.choose(context, android.net.Uri.fromFile(File(context.cacheDir, "missing/copy.txt"))) { fail() }
+        settle("failure is visible") { Backup.failed(context) }
+    }
+
     @Test fun workoutFromTheCapsule() {
         Workout.save(context, GymBook.read(notes))
         assertNull(Workout.item(context))

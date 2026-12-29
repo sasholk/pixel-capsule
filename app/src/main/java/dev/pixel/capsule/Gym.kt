@@ -104,6 +104,15 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
         return copy(days = days.mapIndexed { d, it -> if (d == day) it.copy(exercises = it.exercises + fresh) else it })
     }
 
+    /** How many records of this book are absent or different in [other]. */
+    fun missing(other: GymBook): Int {
+        fun records(book: GymBook) = book.exercises.flatMap { e ->
+            e.sessions.filter { it.sets.isNotEmpty() }.map { Triple(e.name, it.date, it.sets) }
+        }.groupingBy { it }.eachCount()
+        val kept = records(other)
+        return records(this).entries.sumOf { (record, count) -> (count - (kept[record] ?: 0)).coerceAtLeast(0) }
+    }
+
     fun write() = buildString {
         append("вага росте від $min\n")
         for (day in days) {
@@ -225,5 +234,6 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
 data class GymCard(
     val name: String, val sets: List<GymSet>, val done: Int, val cursor: Int, val load: Load,
     val current: GymSet, val was: GymSet?, val rest: Int?, val restOf: Int, val next: List<GymSet>?, val harder: Boolean,
-    val editing: Boolean, val before: Boolean, val after: Boolean, val finish: Boolean
+    val editing: Boolean, val before: Boolean, val after: Boolean, val finish: Boolean,
+    val extra: Boolean = false
 )

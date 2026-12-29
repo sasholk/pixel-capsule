@@ -32,6 +32,7 @@ abstract class OliveActivity : Activity() {
     protected val mainText = 0xfff0f2e8.toInt()
     protected val muted = 0xffc3c8b9.toInt()
     protected val ink = 0xff1b2210.toInt()
+    private var signal: Switch? = null
     protected fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 
     protected fun shape(color: Int, radius: Int) = GradientDrawable().apply {
@@ -131,6 +132,29 @@ abstract class OliveActivity : Activity() {
             addView(it, MATCH_PARENT, WRAP_CONTENT)
         }
 
+    /** The same setting on every screen that starts a timer. */
+    protected fun LinearLayout.signal(label: String) {
+        signal = toggle(label, "signal", false) { on ->
+            if (on && !notifies()) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
+            Alarm.sync(this@OliveActivity)
+        }
+    }
+
+    private fun notifies() = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    override fun onResume() {
+        super.onResume()
+        signal?.isChecked = prefs.getBoolean("signal", false) && notifies()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (results.firstOrNull() == PackageManager.PERMISSION_DENIED) {
+            signal?.isChecked = false
+            Toast.makeText(this, "Для сигналу дозволь сповіщення Pixel Capsule", Toast.LENGTH_LONG).show()
+        }
+    }
+
     protected fun LinearLayout.number(label: String, value: String, digits: Int, viewId: Int): EditText {
         val column = LinearLayout(this@OliveActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(column, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
@@ -202,7 +226,6 @@ abstract class OliveActivity : Activity() {
 class MainActivity : OliveActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var master: Switch
-    private lateinit var signal: Switch
     private lateinit var access: Button
     private lateinit var music: Button
     private val displays = mutableMapOf<String, (LiveItem?) -> Unit>()
@@ -236,10 +259,7 @@ class MainActivity : OliveActivity() {
             } else Clocks.startWatch(this@MainActivity)
         }
         val reset = actions.button("Скинути") { Clocks.action(this@MainActivity, kind, "reset") }
-        if (timer) signal = toggle("Сигнал після завершення", "signal", false) { on ->
-            if (on) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
-            Alarm.sync(this@MainActivity)
-        }
+        if (timer) signal("Сигнал після завершення")
         displays[kind] = { item ->
             inputs.visibility = if (item == null && timer) View.VISIBLE else View.GONE
             readout.visibility = if (item == null && timer) View.GONE else View.VISIBLE
@@ -310,7 +330,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.15", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.16", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)
@@ -355,18 +375,8 @@ class MainActivity : OliveActivity() {
         master.isEnabled = overlay || master.isChecked
         access.text = if (overlay) "✓ Спеціальні можливості" else "Увімкнути доступ"
         music.text = if (mediaGranted()) "✓ Доступ до сповіщень" else "Доступ до сповіщень"
-        if (signal.isChecked && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED) signal.isChecked = false
         prefs.registerOnSharedPreferenceChangeListener(changed)
         updateClocks()
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (results.firstOrNull() == PackageManager.PERMISSION_DENIED) {
-            signal.isChecked = false
-            Toast.makeText(this, "Для сигналу дозволь сповіщення Pixel Capsule", Toast.LENGTH_LONG).show()
-        }
     }
 
     override fun onPause() {

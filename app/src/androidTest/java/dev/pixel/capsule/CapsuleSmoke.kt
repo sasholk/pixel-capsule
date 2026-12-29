@@ -635,13 +635,28 @@ class CapsuleSmoke : Instrumentation() {
             expect("30-gym-next-time", true, "gym")
             press(.75f, 163f)
             await("gym keeps the weight") { Workout.book(ctx).exercises[0].sessions.last().harder == false }
+            press(.2f, 264f)
+            await("gym extra set") { Workout.card(ctx)?.extra == true }
+            press(.6f, 264f)
+            await("gym extra rest skipped") { Clocks.timerLeft(ctx) == null }
+            expect("30-gym-extra", true, "gym")
+            press(.2f, 264f)
+            await("gym extra set declined") { Workout.card(ctx)?.next != null }
             press(.6f, 264f)
             await("gym next exercise") { Workout.index(ctx) == 1 }
-            open(GymActivity::class.java)
-            screen("31-gym-list", "Станок Б")
+            press(.5f, 264f)
+            await("gym rest for the banner") { Workout.resting(ctx) }
+            press(.5f, 20f)
+            screen("31-gym-list", "Станок Б · ")
+            fun listed() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Як це працює")?.isNotEmpty() == true
             fun spot(text: String) = android.graphics.Rect().also {
                 automation.rootInActiveWindow.findAccessibilityNodeInfosByText(text).first().getBoundsInScreen(it)
             }
+            spot("Станок А").let { touch(it.exactCenterX(), it.exactCenterY()) }
+            await("gym picked and closed") { Workout.index(ctx) == 0 && automation.rootInActiveWindow != null && !listed() }
+            check(automation.rootInActiveWindow.packageName != ctx.packageName) { "Did not return to the previous application" }
+            open(GymActivity::class.java)
+            screen("31-gym-again", "Станок Б · ".take(8))
             val from = spot("Станок Б")
             val to = spot("Станок А")
             // draganddrop holds exactly the long-press timeout, which a slow emulator turns into a scroll.
@@ -649,13 +664,24 @@ class CapsuleSmoke : Instrumentation() {
             SystemClock.sleep(1200)
             for (i in 1..5) shell("input motionevent MOVE ${from.centerX()} ${from.centerY() + (to.centerY() - from.centerY()) * i / 5}")
             shell("input motionevent UP ${to.centerX()} ${to.centerY()}")
-            await("gym order") { Workout.book(ctx).exercises[0].name == "Станок Б" && Workout.index(ctx) == 0 }
+            await("gym order") { Workout.book(ctx).exercises[0].name == "Станок Б" && Workout.index(ctx) == 1 }
             screen("31-gym-dragged", "Станок Б")
             shell("input swipe 800 1500 250 1500 200")
             screen("31-gym-other-day", "Станок В")
             check(Workout.day(ctx) == 0) { "Looking at another day moved the workout" }
+            repeat(4) { shell("input swipe 540 1500 540 500 200") }
+            screen("31-gym-copy", "Вибрати місце")
+            press("Вибрати місце")
+            fun save() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Save")
+                ?.firstOrNull { it.text?.toString().equals("Save", true) && it.isClickable && it.isEnabled }
+            await("file picker") { save() != null }
+            SystemClock.sleep(500)
+            capture("31-gym-picker")
+            save()!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            await("copy written") { ctx.prefs.getLong("copyAt", 0L) > 0 && !Backup.failed(ctx) }
+            screen("31-gym-copied", "Остання копія")
             open(GymHistoryActivity::class.java)
-            screen("31-gym-history", "підходів 3")
+            screen("31-gym-history", "підходів 4")
             press("Видалити тренування")
             screen("31-gym-delete", "Скасувати")
             press("Видалити")
@@ -665,6 +691,7 @@ class CapsuleSmoke : Instrumentation() {
             shell("input keyevent HOME")
         } finally {
             runOnMainSync {
+                ctx.prefs.edit().remove("copyUri").remove("copyAt").remove("copyHash").remove("copyFailed").commit()
                 Workout.finish(ctx)
                 Workout.save(ctx, GymBook())
             }

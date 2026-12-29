@@ -23,6 +23,11 @@ class GymActivity : OliveActivity() {
     private lateinit var list: LinearLayout
     private lateinit var limit: LinearLayout
     private lateinit var help: LinearLayout
+    private lateinit var copies: LinearLayout
+    private lateinit var banner: Button
+    private val ticking = Runnable { tick() }
+    private var counting = false
+    private val alert = 0xffffb4a2.toInt()
     private var rows = listOf<Row>()
     private var viewed: Int? = null
     private var menu: Row? = null
@@ -30,7 +35,7 @@ class GymActivity : OliveActivity() {
     private val redraw = Runnable { draw() }
     // One command may save several times.
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "gym") window.decorView.apply { removeCallbacks(redraw); post(redraw) }
+        if (key == "gym" || key?.startsWith("copy") == true) window.decorView.apply { removeCallbacks(redraw); post(redraw) }
     }
 
     private val day get() = (viewed ?: Workout.day(this)).coerceIn(0, Workout.book(this).days.lastIndex.coerceAtLeast(0))
@@ -78,6 +83,10 @@ class GymActivity : OliveActivity() {
             val at = day
             if (!Workout.active(now)) Workout.start(now, at)
             Workout.select(now, index, at)
+            if (!prefs.getBoolean("enabled", false)) return
+            // Opened over another application, the list returns there and not to our own main screen.
+            if (intent.getBooleanExtra("capsule", false)) moveTaskToBack(true)
+            finish()
         }
 
         private fun toggle() {
@@ -309,7 +318,78 @@ class GymActivity : OliveActivity() {
                 }
             }
             limit = card {}
+            card {
+                line("Відпочинок", 20f, mainText)
+                signal("Сигнал, коли час починати")
+                line("Звучить і на заблокованому екрані та показує наступний підхід. Це той самий сигнал, що й у таймера.")
+            }
+            copies = card {}
             button("Усі записи текстом") { startActivity(Intent(this@GymActivity, GymTextActivity::class.java)) }
+            addView(View(this@GymActivity), MATCH_PARENT, dp(64)) // Room below the banner.
+        }
+        banner = Button(this).apply {
+            isAllCaps = false
+            textSize = 16f
+            minimumHeight = dp(56)
+            visibility = View.GONE
+            elevation = dp(8).toFloat()
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener { Workout.tap(this@GymActivity, "skip") }
+        }
+        addContentView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        banner.setOnApplyWindowInsetsListener { v, insets ->
+            val safe = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+            (v.layoutParams as FrameLayout.LayoutParams).setMargins(dp(16) + safe.left, 0, dp(16) + safe.right, dp(12) + safe.bottom)
+            v.requestLayout()
+            insets
+        }
+    }
+
+    /** The rest is visible wherever the page is scrolled, and its end is felt. */
+    private fun tick() {
+        banner.removeCallbacks(ticking)
+        val left = if (Workout.active(this) && Workout.resting(this)) Clocks.timerLeft(this) ?: 0L else null
+        banner.visibility = if (left == null) View.GONE else View.VISIBLE
+        if (left != null) {
+            val next = Workout.upcoming(this)
+            val over = left == 0L
+            banner.text = (if (over) "Час починати" else "Відпочинок ${GymBook.clock(((left + 999) / 1000).toInt())}") +
+                if (next == null) "" else "\n$next"
+            banner.setTextColor(if (over) ink else mainText)
+            banner.background = shape(if (over) olive else inner, 28)
+            if (over && counting) banner.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            if (!over) banner.postDelayed(ticking, 250L)
+        }
+        counting = left != null && left > 0L
+    }
+
+    private fun LinearLayout.copies() {
+        val now = this@GymActivity
+        val chosen = Backup.chosen(now)
+        val at = prefs.getLong("copyAt", 0L)
+        line("Копія записів", 20f, mainText)
+        line(when {
+            chosen == null -> GymText.COPY
+            Backup.failed(now) -> GymText.COPY_FAILED
+            at == 0L -> "Файл вибрано. Копія з’явиться після першого запису."
+            else -> "Остання копія: " + DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("uk"))
+                .format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()))
+        }, 15f, if (chosen != null && Backup.failed(now)) alert else muted)
+        row().apply {
+            button(if (chosen == null) "Вибрати місце" else "Змінити місце", chosen == null) {
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "Тренування.txt"), 1)
+            }
+            button("Відновити з копії") {
+                startActivity(Intent(now, GymTextActivity::class.java).putExtra("restore", true))
+            }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == Activity.RESULT_OK) data?.data?.let {
+            Backup.choose(this, it) { Toast.makeText(this, GymText.COPY_REFUSED, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -332,6 +412,10 @@ class GymActivity : OliveActivity() {
             rows = exercises.map { Row(it.name) }
         }
         rows.forEachIndexed { i, row -> row.update(exercises[i]) }
+        if (Backup.failed(this)) head.line(GymText.COPY_FAILED, 15f, alert)
+        copies.removeAllViews()
+        copies.copies()
+        tick()
         limit.visibility = if (book.days.isEmpty()) View.GONE else View.VISIBLE
         limit.removeAllViews()
         limit.line(GymText.MIN, 20f, mainText)
@@ -343,10 +427,13 @@ class GymActivity : OliveActivity() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(changed)
         draw()
+        Backup.now(this)
     }
 
     override fun onPause() {
         prefs.unregisterOnSharedPreferenceChangeListener(changed)
+        banner.removeCallbacks(ticking)
+        counting = false
         super.onPause()
     }
 }
@@ -425,12 +512,16 @@ object GymText {
     const val REST = "Відлік почнеться сам після «Готово». У капсулі можна додати 30 с або почати раніше."
     const val LOAD = "Що означає число в підході"
     const val EMPTY = "Додай першу вправу нижче або встав свої нотатки в «Усі записи текстом»."
+    const val COPY = "Записи є лише в цьому застосунку. Вибери файл, і він оновлюватиметься після кожного тренування. Щоб вберегти записи від втрати телефона, вибери хмару."
+    const val COPY_FAILED = "Копія не оновилась. Записи в застосунку цілі. Вибери місце для копії ще раз."
+    const val COPY_REFUSED = "У цьому файлі є записи, яких немає в застосунку. Спершу віднови їх або вибери іншу назву."
     const val NO_VISITS = "Тут будуть тренування з датою. Перше з’явиться, коли запишеш підхід у капсулі. Старі нотатки не мають дат, вони є у «Вправах»."
     val STEPS = listOf(
         "Вибери день кнопкою або свайпом убік і натисни «Почати тренування». План на сьогодні вже складено з минулих записів.",
         "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш, а після підходу натисни «Готово».",
         "Відпочинок почнеться сам. Щоб виправити зроблений підхід, торкнися його в капсулі, зміни й натисни «Зберегти».",
         "Після останнього підходу вибери «Важче» або «Так само» на наступний раз і натисни «Наступна вправа».",
+        "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший.",
         "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
         "Минулі тренування та прогрес є в «Історії»."
@@ -478,10 +569,7 @@ class GymTextActivity : OliveActivity() {
             line("Назва вправи, під нею рядок на кожне тренування: 45х12 // 50х12. Новий день починається з #. Найсвіжіше тренування внизу.")
             button("Зберегти", true) { save() }
             row().apply {
-                button("Відкрити файл") {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE).setType("text/*"), 1)
-                }
+                button("Відкрити файл") { open() }
                 button("Поділитися копією") {
                     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, Workout.book(this@GymTextActivity).write()), null))
@@ -493,19 +581,21 @@ class GymTextActivity : OliveActivity() {
             input.gravity = Gravity.TOP
             input.minLines = 12
         }
+        if (savedInstanceState == null && intent.getBooleanExtra("restore", false)) open()
     }
+
+    private fun open() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE).setType("text/*"), 1)
 
     private fun save() {
         val text = input.text.toString()
         val fresh = GymBook.read(text)
-        fun count(book: GymBook) = book.exercises.sumOf { it.sessions.size }
-        val now = count(fresh)
-        val before = count(Workout.book(this))
+        val lost = Workout.book(this).missing(fresh)
         val current = Workout.book(this).write()
         val doubt = GymBook.doubt(text)
         val problem = when {
             current != loaded -> "Поки ти редагував, у капсулі додалися записи. Цей текст їх зітре."
-            now < before -> "Стане менше записів: $now замість $before."
+            lost > 0 -> "Зміняться або зникнуть теперішні записи: $lost."
             doubt != null -> "Не все зрозуміло в рядку «${doubt.trim()}»."
             else -> null
         }
@@ -514,8 +604,8 @@ class GymTextActivity : OliveActivity() {
             say("$problem Торкнися «Зберегти» ще раз, щоб підтвердити.")
             return
         }
-        Workout.save(this, fresh)
-        say("Збережено: вправ ${fresh.exercises.size}, тренувань $now")
+        Workout.replace(this, fresh)
+        say("Збережено: вправ ${fresh.exercises.size}, записів ${fresh.exercises.sumOf { it.sessions.size }}")
         finish()
     }
 
@@ -526,6 +616,7 @@ class GymTextActivity : OliveActivity() {
         val uri = data?.data?.takeIf { resultCode == Activity.RESULT_OK } ?: return
         try {
             contentResolver.openInputStream(uri)?.use { input.setText(it.readBytes().decodeToString()) }
+            say("Перевір записи й натисни «Зберегти»")
         } catch (_: java.io.IOException) { say("Не вдалося прочитати файл") }
     }
 }

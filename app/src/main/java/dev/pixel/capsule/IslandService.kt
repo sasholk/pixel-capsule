@@ -46,6 +46,7 @@ class IslandService : AccessibilityService() {
     private var bound = false
     private var attached = false
     private var exiting = false
+    private var claimedAt = 0L
     private var transitionId = 0L
     // The previous capsule stays below the new one until the new one is opaque.
     private var leaving: View? = null
@@ -100,8 +101,16 @@ class IslandService : AccessibilityService() {
     // SystemUI advertises this action while its panel is open. Never invoke it.
     private fun shadeOpen() = systemActions.any { it.id == GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE }
 
+    private fun finishFling() {
+        if (SystemClock.elapsedRealtime() - claimedAt !in 500L..1000L || !allowed()) return
+        claimedAt = 0L
+        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    }
+
     override fun onSystemActionsChanged() {
         if (bound) sync()
+        // A busy system opens the shade for a moment and then drops the fling.
+        finishFling()
     }
 
     private fun allowed() = bound && awake && LivePolicy.visible(
@@ -187,9 +196,10 @@ class IslandService : AccessibilityService() {
     private fun act(command: String) {
         if (command == "shade") performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
         // The system is already dragging its shade. Help only if that fling falls short.
-        else if (command == "claimed") handler.postDelayed({
-            if (allowed()) performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-        }, 500L)
+        else if (command == "claimed") {
+            claimedAt = SystemClock.elapsedRealtime()
+            handler.postDelayed(::finishFling, 500L)
+        }
         else if (selected == "quick") {
             pinned = null
             if (command == "act") Clocks.startTimer(this, 90) else {

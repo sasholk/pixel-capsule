@@ -323,16 +323,22 @@ class GymActivity : GymScreen() {
 
     private fun neighbour(dx: Float) = (day + if (dx < 0) 1 else -1).takeIf { it in Workout.book(this).days.indices }
 
+    companion object {
+        /** For the capsule and the rest signal. Android would otherwise show whatever page was left above an older list.
+         *  Notes stay, they may hold unsaved text. */
+        fun intent(context: android.content.Context): Intent = Intent(context, GymActivity::class.java).putExtra("capsule", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                if (GymTextActivity.editing) 0 else Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
     /** The capsule names a day, so a list left open earlier must move to it. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.hasExtra("tab")) open(intent.getIntExtra("tab", 0))
-        if (!intent.getBooleanExtra("next", false)) return
-        viewed = Workout.next(this)
+        viewed = if (intent.getBooleanExtra("next", false)) Workout.next(this) else null
         menu = null
         rows = emptyList()
-        open(0)
+        open(intent.getIntExtra("tab", 0))
         draw()
     }
 

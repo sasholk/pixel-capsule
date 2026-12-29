@@ -24,8 +24,8 @@ class Alarm : BroadcastReceiver() {
         })
         val rest = Workout.resting(context)
         val open = PendingIntent.getActivity(context, if (rest) 1 else 0,
-            Intent(context, if (rest) GymActivity::class.java else MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE)
+            if (rest) GymActivity.intent(context) else Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(ID, Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(if (rest) "Відпочинок закінчився" else "Час вийшов")

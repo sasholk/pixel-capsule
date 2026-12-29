@@ -1,5 +1,6 @@
 package dev.pixel.capsule
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
@@ -13,7 +14,8 @@ import android.widget.EditText
 import android.widget.Toast
 
 /** Kept in memory only while its card is visible. Never stored or logged. */
-class Message(val key: String, val time: Long, val item: LiveItem, val reply: Notification.Action?)
+class Message(val key: String, val time: Long, val item: LiveItem, val reply: Notification.Action?,
+              val chat: PendingIntent? = null)
 
 object Messages {
     private val packages = setOf("org.telegram.messenger", "org.telegram.messenger.web")
@@ -48,8 +50,15 @@ object Messages {
             action.actionIntent != null && action.remoteInputs?.any { it.allowFreeFormInput } == true
         }
         return Message(sbn.key, chat.lastOrNull()?.timestamp ?: note.`when`, LiveItem("message", title, text, short = "Telegram",
-            action = if (reply == null) null else "Відповісти"), reply)
+            action = if (reply == null) null else "Відповісти"), reply, note.contentIntent)
     }
+
+    /** Opens the same chat as a tap on the notification. */
+    fun open(context: Context, message: Message): Boolean = try {
+        message.chat?.send(context, 0, null, null, null, null, ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle())
+        message.chat != null
+    } catch (_: PendingIntent.CanceledException) { false }
 
     fun send(context: Context, action: Notification.Action, text: String): Boolean {
         val inputs = action.remoteInputs ?: return false

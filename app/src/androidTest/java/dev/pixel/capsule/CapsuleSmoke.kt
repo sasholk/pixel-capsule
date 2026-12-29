@@ -839,7 +839,23 @@ class CapsuleSmoke : Instrumentation() {
             val reply = android.app.Notification.Action.Builder(null, "Reply", target)
                 .addRemoteInput(android.app.RemoteInput.Builder("answer").build()).build()
             fun message(key: String, text: String) = Message(key, 1L,
-                LiveItem("message", "Тестовий чат", text, short = "Telegram", action = "Відповісти"), reply)
+                LiveItem("message", "Тестовий чат", text, short = "Telegram", action = "Відповісти"), reply,
+                android.app.PendingIntent.getActivity(ctx, 8, android.content.Intent(ctx, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_IMMUTABLE))
+            runOnMainSync { checkNotNull(SessionAccess.posted)(message("chat", "Відкрий мене")) }
+            expect("24-chat", null, "message")
+            tapClock(toggle = false)
+            expect("24-chat-open", true, "message")
+            touchAt(.4f, 110f)
+            screen("24-chat-opened", "Моя капсула")
+            for ((title, inside) in listOf("Розетки Shelly" to "Працюють у домашній", "Таймер і секундомір" to "Хвилини")) {
+                check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText(inside).isEmpty()) { "$title starts open" }
+                check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText(title).first()
+                    .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot open $title" }
+                screen("24-main-${inside.length}", inside)
+            }
+            shell("input keyevent HOME")
+            expect("24-chat-left", null)
             runOnMainSync { checkNotNull(SessionAccess.posted)(message("a", "Привіт! Це довге тестове повідомлення, яке має поміститися у два рядки картки й завершитися крапками")) }
             expect("25-message", null, "message")
             tapClock(toggle = false)

@@ -81,7 +81,7 @@ abstract class OliveActivity : Activity() {
     }
 
     protected fun AlertDialog.dress() {
-        window?.setBackgroundDrawable(shape(inner, 28))
+        window?.setBackgroundDrawable(shape(surface, 28))
         for (which in intArrayOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) getButton(which)?.apply {
             isAllCaps = false
             setTextColor(olive)
@@ -236,7 +236,7 @@ abstract class OliveActivity : Activity() {
 class MainActivity : OliveActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var master: Switch
-    private lateinit var access: Button
+    private lateinit var allow: LinearLayout
     private lateinit var music: Button
     private val displays = mutableMapOf<String, (LiveItem?) -> Unit>()
     private val refresh = Runnable { updateClocks() }
@@ -244,7 +244,47 @@ class MainActivity : OliveActivity() {
         if (key == "timer" || key == "watch") updateClocks()
     }
 
-    private fun LinearLayout.clock(kind: String) = card {
+    private val statuses = mutableListOf<() -> Unit>()
+
+    /** One line on the screen until it is needed. [status] says what is inside without opening it. */
+    private fun LinearLayout.section(title: String, status: () -> String, block: LinearLayout.() -> Unit) = card {
+        setPadding(dp(18), dp(4), dp(18), dp(4))
+        lateinit var body: LinearLayout
+        val header = Button(this@MainActivity, null, 0).apply {
+            isAllCaps = false
+            textSize = 18f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(mainText)
+            minimumHeight = dp(64)
+            background = RippleDrawable(ColorStateList.valueOf(0x446f8053), null, shape(-1, 20))
+        }
+        fun show(open: Boolean) {
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            header.stateDescription = if (open) "Розгорнуто" else "Згорнуто"
+            header.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                getDrawable(if (open) R.drawable.less else R.drawable.more)!!.mutate().apply { setTint(muted) }, null)
+        }
+        addView(header, MATCH_PARENT, WRAP_CONTENT)
+        body = column {
+            setPadding(0, 0, 0, dp(12))
+            block()
+        }
+        show(false)
+        header.setOnClickListener {
+            currentFocus?.let { getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }
+            smooth(scroll)
+            show(body.visibility != View.VISIBLE)
+        }
+        statuses.add {
+            val text = "$title\n${status()}"
+            if (header.text.toString() != text) header.text = android.text.SpannableString(text).apply {
+                setSpan(android.text.style.RelativeSizeSpan(.8f), title.length, length, 0)
+                setSpan(android.text.style.ForegroundColorSpan(muted), title.length, length, 0)
+            }
+        }
+    }
+
+    private fun LinearLayout.clock(kind: String) = column {
         val timer = kind == "timer"
         line(if (timer) "Таймер" else "Секундомір", 20f, mainText)
         val inputs = row()
@@ -290,8 +330,7 @@ class MainActivity : OliveActivity() {
         }
     }
 
-    private fun LinearLayout.plugs() = card {
-        line("Розетки Shelly", 20f, mainText)
+    private fun LinearLayout.plugs() {
         val input = field("Кожна з нового рядка: Назва = 192.168.0.10",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, prefs.getString("plugs", null).orEmpty())
@@ -303,13 +342,13 @@ class MainActivity : OliveActivity() {
             else {
                 input.error = null
                 prefs.edit().putString("plugs", lines.joinToString("\n")).apply()
+                statuses.forEach { it() }
                 Toast.makeText(this@MainActivity, "Збережено", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun LinearLayout.grid() = card {
-        line("Графік відключень", 20f, mainText)
+    private fun LinearLayout.grid() {
         val source = field("Адреса сайту графіка", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
             prefs.getString("gridSource", null).orEmpty())
         val queue = field("Черга, наприклад 1.1", InputType.TYPE_CLASS_TEXT, prefs.getString("gridQueue", null).orEmpty())
@@ -322,6 +361,7 @@ class MainActivity : OliveActivity() {
             }
             source.error = null
             prefs.edit().putString("gridSource", address).putString("gridQueue", queue.text.toString().trim()).apply()
+            statuses.forEach { it() }
             if (!Grid.configured(this@MainActivity)) { status.text = "Не налаштовано"; return@button }
             status.text = "Завантаження…"
             Grid.refresh(this@MainActivity, force = true) { ok ->
@@ -333,6 +373,7 @@ class MainActivity : OliveActivity() {
     private fun updateClocks() {
         scroll.removeCallbacks(refresh)
         val items = Clocks.items(this)
+        statuses.forEach { it() }
         displays.forEach { (kind, show) -> show(items.firstOrNull { it.kind == kind }) }
         if (items.any { it.running }) scroll.postDelayed(refresh, 500L)
     }
@@ -340,38 +381,46 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.20", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.21", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)
-                line("Для показу поверх інших застосунків увімкни Pixel Capsule у спеціальних можливостях.")
-                access = button("Спеціальні можливості") {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                allow = column {
+                    line("Щоб капсула з’явилася, увімкни Pixel Capsule у спеціальних можливостях.")
+                    button("Увімкнути доступ", true) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 }
             }
             button("Тренування", true) { startActivity(Intent(this@MainActivity, GymActivity::class.java)) }
-            clock("timer")
-            clock("watch")
-            card {
-                line("Події", 20f, mainText)
-                toggle("Заряджання", "power", true)
-                toggle("Аудіопристрої", "audio", true)
-                toggle("Android Auto", "car", true)
-                line("YouTube Music", 20f, mainText)
-                line("Telegram", 20f, mainText)
-                toggle("Показувати повідомлення", "telegram", false)
+            section("Музика, Telegram і події", {
+                if (!mediaGranted()) "Для музики й Telegram потрібен доступ"
+                else if (prefs.getBoolean("telegram", false)) "Музика й Telegram увімкнені" else "Музика увімкнена, Telegram ні"
+            }) {
                 line("Доступ до сповіщень потрібен для музики й Telegram. Повідомлення з беззвучних каналів і під час «Не турбувати» не показуються. Тексти не зберігаються.")
                 music = button("Доступ до сповіщень") {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
+                toggle("Повідомлення Telegram", "telegram", false) { statuses.forEach { it() } }
+                toggle("Заряджання", "power", true)
+                toggle("Аудіопристрої", "audio", true)
+                toggle("Android Auto", "car", true)
             }
-            plugs()
-            grid()
-            card {
-                button("Швидкі дії") { startActivity(Intent(this@MainActivity, QuickActivity::class.java)) }
-                line("Жести", 20f, mainText)
-                line("Торкнися капсули, щоб розгорнути її. Проведи вліво або вправо для зміни активності, угору — для згортання. Утримуй капсулу, щоб відкрити швидкі дії.")
+            section("Таймер і секундомір", {
+                Clocks.items(this@MainActivity).joinToString(" · ") { "${it.title} ${it.value}" }.ifEmpty { "Не запущено" }
+            }) {
+                clock("timer")
+                clock("watch")
                 line("Після перезавантаження телефона обидва відліки скидаються.")
+            }
+            section("Розетки Shelly", {
+                Shelly.plugs(prefs.getString("plugs", null)).joinToString(", ") { it.name }.ifEmpty { "Не налаштовано" }
+            }) { plugs() }
+            section("Графік відключень", {
+                if (Grid.configured(this@MainActivity)) "Черга ${prefs.getString("gridQueue", null)}" else "Не налаштовано"
+            }) { grid() }
+            section("Як користуватися", { "Жести, доступ і демо" }) {
+                line("Торкнися капсули, щоб розгорнути її. Проведи вліво або вправо для зміни активності, угору — для згортання. Утримуй капсулу, щоб відкрити швидкі дії.")
+                button("Швидкі дії") { startActivity(Intent(this@MainActivity, QuickActivity::class.java)) }
+                button("Спеціальні можливості") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 button("Відкрити демо") { startActivity(Intent(this@MainActivity, DemoActivity::class.java)) }
             }
         }
@@ -383,7 +432,7 @@ class MainActivity : OliveActivity() {
         val overlay = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.split(':')?.any { ComponentName.unflattenFromString(it) == service } == true
         master.isEnabled = overlay || master.isChecked
-        access.text = if (overlay) "✓ Спеціальні можливості" else "Увімкнути доступ"
+        allow.visibility = if (overlay) View.GONE else View.VISIBLE
         music.text = if (mediaGranted()) "✓ Доступ до сповіщень" else "Доступ до сповіщень"
         prefs.registerOnSharedPreferenceChangeListener(changed)
         updateClocks()

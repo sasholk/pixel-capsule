@@ -190,6 +190,7 @@ class ActivityPanel(
         val w = width / dp
         if (item.own) return if (!motion.ready) null else
             hits.firstOrNull { it.first.contains(x/dp, (y-topBar)/dp) }?.second
+        if (motion.ready && item.kind == "message" && (y-topBar)/dp in 4f..100f && x/dp in 12f..w-12f) return "chat"
         if (!motion.ready || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
             !item.twoButtons -> if (item.clock) "reset" else "dismiss"
@@ -382,13 +383,18 @@ class ActivityPanel(
         val item = face.item
         val text = face.body?.takeIf { it.width == (w-48).toInt() } ?: run {
             face.sender = TextUtils.ellipsize(item.title, TextPaint().apply {
-                typeface = Typeface.DEFAULT_BOLD; textSize = 16f }, w-48, TextUtils.TruncateAt.END).toString()
+                typeface = Typeface.DEFAULT_BOLD; textSize = 16f }, w-110, TextUtils.TruncateAt.END).toString()
             StaticLayout.Builder.obtain(item.value, 0, item.value.length,
             TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f; color = Color.WHITE }, (w-48).toInt())
             .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL).build().also { face.body = it }
         }
-        label(face.sender,24f,34f,16f,w-48,olive)
+        if (pressed == "chat") {
+            ink.color = 0x22ffffff
+            drawRoundRect(12f,6f,w-12,100f,20f,20f,ink)
+        }
+        label(face.sender,24f,34f,16f,w-110,olive)
+        label("Чат ›",w-44,34f,14f,48f,muted,true)
         save()
         translate(24f,46f)
         text.draw(this)

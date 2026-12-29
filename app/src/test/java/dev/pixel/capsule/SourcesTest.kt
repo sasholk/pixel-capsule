@@ -159,6 +159,7 @@ class SourcesTest {
             .setStyle(Notification.MessagingStyle(me).addMessage("Кава?", 1L, if (own) null else friend))
             .addAction(Notification.Action.Builder(null, "Reply", target)
                 .addRemoteInput(RemoteInput.Builder("answer").build()).build())
+        note.setContentIntent(PendingIntent.getActivity(context, 0, Intent("chat.test"), PendingIntent.FLAG_IMMUTABLE))
         if (summary) note.setGroup("g").setGroupSummary(true)
         return StatusBarNotification(pkg, pkg, 1, null, 10001, 1, 0, note.build(), Process.myUserHandle(), 0L)
     }
@@ -166,6 +167,8 @@ class SourcesTest {
     @Test fun onlyIncomingTelegramMessages() {
         val message = checkNotNull(Messages.read(post("org.telegram.messenger")))
         check(message.item.title == "Друг" && message.item.value == "Кава?" && message.item.short == "Telegram")
+        check(Messages.open(context, message))
+        check(org.robolectric.Shadows.shadowOf(context).nextStartedActivity.action == "chat.test")
         check(message.time == 1L)
         check(!Messages.fresh(message, 300_002L))
         check(Messages.fresh(message, 2L))

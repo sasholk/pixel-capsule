@@ -18,6 +18,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 
 class IslandService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java)!! }
@@ -214,14 +215,14 @@ class IslandService : AccessibilityService() {
                 "open" -> openPad()
                 "torch" -> torch.toggle()
                 "plug" -> plug?.press()
-                "workout" -> leave(workouts().putExtra("next", true))
+                "workout" -> leave(GymActivity.intent(this).putExtra("next", true))
                 "music" -> packageManager.getLaunchIntentForPackage(LivePolicy.YTM)?.let(::leave)
                 else -> leave(Intent(this, QuickActivity::class.java))
             }
         } else if (selected == "gym") {
             if (command == "list") {
                 panel.collapse()
-                startActivity(Intent(this, GymActivity::class.java).putExtra("capsule", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                startActivity(GymActivity.intent(this))
             } else {
                 // Finishing redraws at once, so its result has to be there before.
                 val result = if (command == "following" && Workout.card(this)?.finish == true) Workout.result(this) else null
@@ -237,8 +238,13 @@ class IslandService : AccessibilityService() {
             // Its buttons appear right under the finger that has just finished the workout.
         } else if (command == "progress") {
             events.remove(selected)
-            leave(workouts().putExtra("tab", 1))
+            leave(GymActivity.intent(this).putExtra("tab", 1))
             render()
+        } else if (command == "chat") {
+            if (!Messages.open(this, message ?: return))
+                return Toast.makeText(this, "Цей чат не відкрити звідси. Відкрий Telegram.", Toast.LENGTH_LONG).show()
+            panel.collapse()
+            dropMessage()
         } else if (command == "act") {
             ReplyActivity.pending = message ?: return
             startActivity(Intent(this, ReplyActivity::class.java)
@@ -260,10 +266,6 @@ class IslandService : AccessibilityService() {
         plug?.read()
         render()
     }
-
-    /** Pages above the list are closed, except notes that may hold unsaved text. */
-    private fun workouts() = Intent(this, GymActivity::class.java).putExtra("capsule", true)
-        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or if (GymTextActivity.editing) 0 else Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
     private fun leave(intent: Intent) {
         pinned = null

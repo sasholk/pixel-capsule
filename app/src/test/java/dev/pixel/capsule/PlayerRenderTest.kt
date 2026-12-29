@@ -19,6 +19,54 @@ import kotlin.math.abs
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w412dp-h915dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerRenderTest {
+    private fun spring(motion: Unfold, name: String) =
+        Unfold::class.java.getDeclaredField(name).apply { isAccessible = true }.get(motion) as Spring
+
+    // Switching cards must keep one solid silhouette around the camera.
+    @Test fun cardsFlowIntoEachOther() {
+        val context = RuntimeEnvironment.getApplication()
+        val panel = ActivityPanel(context, {}, {}, {})
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val path = File("build/reports/player").apply { mkdirs() }
+        val timer = LiveItem("timer", "Таймер", "01:30", true)
+        val message = LiveItem("message", "Друг", "Кава?", short = "Telegram", action = "Відповісти")
+        val quick = Activities.quick(false)
+        fun field(name: String) = ActivityPanel::class.java.getDeclaredField(name).apply { isAccessible = true }.get(panel)
+        fun at(ms: Long) {
+            for (animator in listOf((field("motion") as Unfold).animator, field("swap") as android.animation.ValueAnimator?))
+                animator?.let { it.setCurrentFraction((ms.toFloat() / it.duration).coerceAtMost(.99f)) }
+        }
+        fun width(name: String): Int {
+            val image = Bitmap.createBitmap(400, 96, Bitmap.Config.ARGB_8888)
+            panel.draw(Canvas(image))
+            File(path, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val solid = (0 until 400).count { Color.alpha(image.getPixel(it, 48)) == 255 }
+            image.recycle()
+            return solid
+        }
+        panel.topBar = 96
+        panel.layout(0, 0, 400, 96)
+        panel.bind(timer, 1)
+        val normal = width("flow-timer")
+        check(normal > 240)
+        panel.bind(message, 2)
+        var last = normal
+        for (i in 0..8) {
+            at(i * 25L)
+            val now = width("flow-message-$i")
+            check(now >= last - 4) { "Silhouette broke at $i: $last -> $now" }
+            last = now
+        }
+        check(last > normal + 40 && panel.compactWidth == 200)
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        panel.bind(quick, 1)
+        at(80)
+        check(width("flow-idle") in 1 until last)
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        check(width("flow-hidden") == 0 && !panel.animating && panel.compactWidth == 96)
+        panel.clear()
+    }
+
     @Test fun gestureAndTeardownSmoke() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "GestureFixture")
@@ -88,7 +136,8 @@ class PlayerRenderTest {
         try {
             player.topBar = 96
             player.layout(0, 0, 776, 448)
-            Player::class.java.getDeclaredField("zoom").apply { isAccessible = true }.setFloat(player, 1f)
+            spring(player.motion, "width").snap(1f)
+            spring(player.motion, "height").snap(1f)
             track(Color.RED)
             val red = render()
             check(red.first == Color.RED && Color.red(red.second) > Color.blue(red.second))
@@ -144,23 +193,32 @@ class PlayerRenderTest {
             fixture.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING,
                 42000L, 1f).setActions(PlaybackState.ACTION_PAUSE).build())
             player.bind(controller)
-            val zoom = Player::class.java.getDeclaredField("zoom").apply { isAccessible = true }
+            val across = spring(player.motion, "width")
+            val down = spring(player.motion, "height")
             check(context.resources.displayMetrics.density == 2f)
             player.topBar = 96
             for (width in listOf(592, 776)) {
-                player.layout(0, 0, width, 448)
+                player.layout(0, 0, width, 464)
                 var previousArea = 0
                 var previousY = -1
+                var previousDown = 0f
                 for (frame in 0..15) {
-                    val fraction = PanelMotion.ease(frame / 15f)
-                    zoom.setFloat(player, fraction)
-                    val image = Bitmap.createBitmap(width, 448, Bitmap.Config.ARGB_8888)
+                    val time = PanelMotion.SETTLE_MS / 1000f * frame / 15f
+                    across.snap(0f)
+                    down.snap(0f)
+                    PanelMotion.aim(across, down, true)
+                    across.at(time)
+                    down.at(time)
+                    val rising = down.value <= 1f && previousDown <= down.value
+                    previousDown = down.value
+                    val fraction = down.value.coerceAtMost(1f)
+                    val image = Bitmap.createBitmap(width, 464, Bitmap.Config.ARGB_8888)
                     player.draw(Canvas(image))
                     File(path, "panel-$width-$frame.png").outputStream().use {
                         check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
-                    val pixels = IntArray(width * 448)
-                    image.getPixels(pixels, 0, width, 0, 0, width, 448)
+                    val pixels = IntArray(width * 464)
+                    image.getPixels(pixels, 0, width, 0, 0, width, 464)
                     image.recycle()
                     var count = 0
                     var ySum = 0
@@ -174,10 +232,10 @@ class PlayerRenderTest {
                     }
                     check(count > 2000) { "Missing art at $width/$frame ($count)" }
                     val y = ySum / count
-                    check(y >= previousY && abs(y - (48 + 154 * fraction)) <= 2)
-                    check(area >= previousArea) { "Silhouette shrank at $width/$frame" }
+                    check((!rising || y >= previousY) && abs(y - (48 + 154 * fraction)) <= 2)
+                    check(!rising || area >= previousArea) { "Silhouette shrank at $width/$frame" }
                     check(pixels[48 * width + width / 2] == Color.BLACK)
-                    val right = width / 2 + (144 + (width / 2 - 144) * fraction).toInt()
+                    val right = width / 2 + (144 + (width / 2 - 144) * player.motion.x).toInt()
                     for (yPixel in 96..235) {
                         for (x in right-12 until right) {
                             val c = pixels[yPixel * width + x]
@@ -186,7 +244,7 @@ class PlayerRenderTest {
                             }
                         }
                     }
-                    val bottom = (88 + 358 * fraction).toInt()
+                    val bottom = (88 + 358 * down.value).toInt()
                     if (bottom > 280) {
                         for (yPixel in bottom-6 until bottom) {
                             for (x in width/2-58..width/2+58) {

@@ -15,9 +15,10 @@ import android.os.SystemClock
 import android.text.TextPaint
 import android.icu.text.BreakIterator
 import android.view.*
+import android.view.animation.OvershootInterpolator
 import kotlin.math.*
 
-class Player(context:Context, private val resize:()->Unit) : View(context) {
+class Player(context:Context, resize:()->Unit) : View(context) {
     private val d get() = resources.displayMetrics.density
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val olive = 0xffd6e5a8.toInt()
@@ -39,10 +40,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         addCircle(0f, 0f, 24f, Path.Direction.CW)
     }
     private val redraw = Runnable { invalidate() }
-    private var zoom = 0f
-    private var animator:ValueAnimator? = null
-    val animating get() = animator != null
-    val needsLargeWindow get() = PanelMotion.needsLargeWindow(open, zoom)
+    val motion = Unfold(this, 72f, resize)
+    val animating get() = motion.animating
+    val needsLargeWindow get() = motion.large
+    val open get() = motion.open
     private val artClip = Path()
     private val artRect = RectF()
     private val arrow = Path()
@@ -58,8 +59,6 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     private var pressedAt = 0
     private var pressAnimator: ValueAnimator? = null
     var topBar = 0
-    var open = false
-        private set
 
     fun bind(controller:MediaController) {
         val initial = session == null
@@ -75,7 +74,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
             title = newTitle
             artist = newArtist
             prepareLabels()
-            changeLabels(!initial && zoom > 0f)
+            changeLabels(!initial && motion.y > 0f)
         }
         duration=info?.getLong(Meta.METADATA_KEY_DURATION) ?: 0
         updateCover(desc?.iconBitmap?.takeUnless { it.isRecycled }, initial)
@@ -100,7 +99,8 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         pressAnimator?.cancel()
         if (!ValueAnimator.areAnimatorsEnabled()) { pressed = 0f; return }
         pressAnimator = ValueAnimator.ofFloat(pressed, if (down) 1f else 0f).apply {
-            duration = if (down) 90L else 220L
+            duration = if (down) 90L else 240L
+            if (!down) interpolator = OvershootInterpolator(3f)
             addUpdateListener { pressed = it.animatedValue as Float; invalidate() }
             start()
         }
@@ -235,16 +235,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         for (i in 1..(w/d - 125f).toInt()) wave.lineTo(i.toFloat(), 3*sin(i/8f))
     }
 
-    private fun cancelAnimation() {
-        val previous = animator
-        animator = null // cancel() also dispatches onAnimationEnd synchronously.
-        previous?.cancel()
-    }
-
     fun clear() {
         session=null; state=null; title=""; artist=""; cover=null; accent=olive
         displayTitle=""; displayArtist=""
-        cancelAnimation()
+        motion.clear()
         cancelCover()
         labelAnimator?.cancel()
         labels = 1f
@@ -254,7 +248,6 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         source = null
         removeCallbacks(redraw)
         cancelGestures()
-        open=false; zoom=0f
         invalidate()
     }
 
@@ -267,37 +260,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
     }
 
     fun expand(value:Boolean) {
-        if(session==null || open==value) return
-        cancelAnimation()
-        open=value
-        if(value) resize()
-        val target = if(value) 1f else 0f
-        val ms = PanelMotion.durationMs(zoom, target)
-        if (ms == 0L || !ValueAnimator.areAnimatorsEnabled()) {
-            zoom = target
-            if (!value) resize()
-            invalidate()
-            return
-        }
-        val next = ValueAnimator.ofFloat(zoom, target).apply {
-            duration=ms
-            setInterpolator { PanelMotion.ease(it) }
-            addUpdateListener {
-                zoom=it.animatedValue as Float
-                invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (animation !== animator) return
-                    animator = null
-                    zoom = target
-                    if (!value) resize()
-                    invalidate()
-                }
-            })
-        }
-        animator = next
-        next.start()
+        if (session != null) motion.expand(value)
     }
 
     private fun supports(action:Long) = ((state?.actions ?: 0L) and action)!=0L
@@ -320,7 +283,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         override fun onSingleTapUp(e:MotionEvent):Boolean {
             if(!open) userExpand(true)
             else if(e.y<topBar) userExpand(false)
-            else if(!animating && e.x<96*d && e.y<topBar+100*d) openPlayer()
+            else if(motion.ready && e.x<96*d && e.y<topBar+100*d) openPlayer()
             return true
         }
         override fun onLongPress(e:MotionEvent) {
@@ -365,7 +328,7 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         if(e.action==MotionEvent.ACTION_DOWN) {
             startX=e.x
             down=e.y
-            control=open && !animating && down>=topBar+104*d
+            control=motion.ready && down>=topBar+104*d
             if (control) press(if (e.x<width*.35f) -1 else if (e.x>width*.65f) 1 else 0, true)
         }
         if (pressed > 0f || pressAnimator?.isRunning == true)
@@ -439,20 +402,23 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         val mid=w/2
         val cy=h/2
         ink.color=Color.BLACK
-        val half = 72 + (mid - 72) * zoom
-        val bottom = cy + 20 + (h + 175 - cy - 20) * zoom
-        val radius = 20 + 14 * zoom
+        val x = motion.x
+        val y = motion.y.coerceAtMost(1f)
+        val half = 72 + (mid - 72) * x
+        val bottom = cy + 20 + (h + 175 - cy - 20) * motion.y
+        val radius = 20 + 14 * x
         drawRoundRect(mid-half,cy-20,mid+half,bottom,radius,radius,ink)
         val now = SystemClock.elapsedRealtime()
         if (otherActivities > 0) {
             ink.color = olive
             for (i in 0 until otherActivities) drawCircle(mid+21+i*4f,cy,1.45f,ink)
         }
-        val details = PanelMotion.detailsAlpha(zoom)
-        if (details < 255) {
+        val details = (255 * PanelMotion.detailsAlpha(y)).roundToInt()
+        val compact = PanelMotion.compactAlpha(x)
+        if (compact > 0f) {
             val moving = state.playing && ValueAnimator.areAnimatorsEnabled()
             ink.color = accent
-            ink.alpha = 255 - details
+            ink.alpha = (255 * compact).roundToInt()
             if (!state.playing) {
                 drawRoundRect(mid+42,cy-6,mid+46,cy+6,1.5f,1.5f,ink)
                 drawRoundRect(mid+50,cy-6,mid+54,cy+6,1.5f,1.5f,ink)
@@ -464,13 +430,13 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
                 postOnAnimationDelayed(redraw, 24L)
         }
         // Move one cover between anchors rather than swapping two images mid-transition.
-        val artX = mid-49 + (100-mid)*zoom
-        val artRadius = 14+20*zoom
-        art(artX, cy+(h+53-cy)*zoom, artRadius)
+        val artX = mid-49 + (100-mid)*x
+        val artRadius = 14+20*x
+        art(artX, cy+(h+53-cy)*y, artRadius*(1-.06f*sin(PI.toFloat()*coverAlpha/255)))
         if (details == 0) return@with
         save()
         clipRect(mid-half,h,mid+half,bottom)
-        translate(0f, h - 24 * (1 - zoom))
+        translate(0f, h - 24 * (1 - y))
         val textX = artX + artRadius + 17
         // Scale both axes together so neither the label nor the waveform is cut mid-flight.
         val room = (mid + half - textX - 18f).coerceAtLeast(0f)
@@ -515,9 +481,10 @@ class Player(context:Context, private val resize:()->Unit) : View(context) {
         // Reveal the entire control row inside the moving bottom edge.
         val reveal = ((bottom - h - 130f) / 45f).coerceIn(0f, 1f)
         if (reveal > 0f) {
+            val rise = 24 * (1 - y)
             val y=135f
             val scale = .82f + .18f * reveal
-            val centerY = min(y, bottom - h - 34f * scale + 24 * (1 - zoom))
+            val centerY = min(y, bottom - h - 34f * scale + rise)
             translate(0f, centerY - y)
             scale(scale, scale, mid, y)
             // Composite the overlapping petals as a single shape during the fade.

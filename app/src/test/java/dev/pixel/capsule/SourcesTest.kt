@@ -135,7 +135,7 @@ class SourcesTest {
 
     @Test fun onlyIncomingTelegramMessages() {
         val message = checkNotNull(Messages.read(post("org.telegram.messenger")))
-        check(message.item.title == "Друг" && message.item.value == "Кава?" && message.item.short == "TG")
+        check(message.item.title == "Друг" && message.item.value == "Кава?" && message.item.short == "Telegram")
         check(message.time == 1L)
         check(!Messages.fresh(message, 300_002L))
         check(Messages.fresh(message, 2L))

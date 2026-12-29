@@ -116,6 +116,31 @@ class CapsuleSmoke : Instrumentation() {
         repeat(4) { check(capture("steady-$it", expanded = false)) { "Capsule drifted from the camera, frame $it" } }
     }
 
+    // One capsule replaces another over the same black base: the wallpaper must never show through.
+    private fun checkSolid(name: String) {
+        step = "solid $name"
+        val metrics = targetContext.resources.displayMetrics
+        val x = metrics.widthPixels / 2 + (24 * metrics.density).toInt()
+        var y = 0
+        runOnMainSync {
+            y = checkNotNull(activityPanel()?.topBar ?: player()?.topBar) / 2 + (16 * metrics.density).toInt()
+        }
+        val from = SystemClock.elapsedRealtime()
+        repeat(8) {
+            val shot = checkNotNull(automation.takeScreenshot())
+            val pixels = checkNotNull(shot.copy(Bitmap.Config.ARGB_8888, false))
+            shot.recycle()
+            val color = pixels.getPixel(x, y)
+            val at = SystemClock.elapsedRealtime() - from
+            File(report, "solid-$name-$it.png").outputStream().use { out ->
+                Bitmap.createBitmap(pixels, 0, 0, pixels.width, 2 * y).compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            pixels.recycle()
+            events.add("Solid $name at ${at}ms ${color.toUInt().toString(16)}")
+            check(listOf(0, 8, 16).all { shift -> (color shr shift) and 255 < 24 }) { "Capsule blinked at ${at}ms" }
+        }
+    }
+
     private fun player(): Player? = WindowInspector.getGlobalWindowViews()
         .filterIsInstance<Player>().filter { it.isAttachedToWindow }.let {
             check(it.size <= 1) { "Duplicate overlays" }
@@ -315,12 +340,11 @@ class CapsuleSmoke : Instrumentation() {
         runOnMainSync { checkNotNull(player()).expand(false) }
         expect("warm-compact", false)
         draws.clear()
-        val animatorField = Player::class.java.getDeclaredField("animator").apply { isAccessible = true }
         runOnMainSync {
             val p = checkNotNull(player())
             p.viewTreeObserver.addOnDrawListener(frames)
             p.expand(true)
-            val animator = animatorField.get(p) as android.animation.ValueAnimator
+            val animator = checkNotNull(p.motion.animator)
             animator.duration *= 5L
         }
         expect("warm-expanded", true)
@@ -431,8 +455,10 @@ class CapsuleSmoke : Instrumentation() {
         session.isActive = true
         expect("12-music", false)
         swipe(true)
+        checkSolid("to-quick")
         expect("12-swipe-to-quick", false, "quick")
         swipe(false)
+        checkSolid("to-music")
         expect("12-swipe-back", false)
         swipe(true)
         expect("12-quick-again", false, "quick")
@@ -588,7 +614,7 @@ class CapsuleSmoke : Instrumentation() {
             val reply = android.app.Notification.Action.Builder(null, "Reply", target)
                 .addRemoteInput(android.app.RemoteInput.Builder("answer").build()).build()
             fun message(key: String, text: String) = Message(key, 1L,
-                LiveItem("message", "Тестовий чат", text, short = "TG", action = "Відповісти"), reply)
+                LiveItem("message", "Тестовий чат", text, short = "Telegram", action = "Відповісти"), reply)
             runOnMainSync { checkNotNull(SessionAccess.posted)(message("a", "Привіт! Це довге тестове повідомлення, яке має поміститися у два рядки картки й завершитися крапками")) }
             expect("25-message", null, "message")
             tapClock(toggle = false)

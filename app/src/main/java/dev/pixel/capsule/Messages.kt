@@ -47,7 +47,7 @@ object Messages {
         val reply = note.actions?.firstOrNull { action ->
             action.actionIntent != null && action.remoteInputs?.any { it.allowFreeFormInput } == true
         }
-        return Message(sbn.key, chat.lastOrNull()?.timestamp ?: note.`when`, LiveItem("message", title, text, short = "TG",
+        return Message(sbn.key, chat.lastOrNull()?.timestamp ?: note.`when`, LiveItem("message", title, text, short = "Telegram",
             action = if (reply == null) null else "Відповісти"), reply)
     }
 

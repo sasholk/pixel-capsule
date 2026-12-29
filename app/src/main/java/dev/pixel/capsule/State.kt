@@ -59,28 +59,77 @@ object LivePolicy {
         candidates.firstOrNull { packageOf(it) == YTM && playing(it) }
 }
 
-// Unit-mass step response, normalized at its first stationary point. This keeps the
-// panel inside its window and avoids a clipped overshoot or an early flat tail.
-object PanelMotion {
-    private const val damping = 0.82
-    private val decay = damping / sqrt(1 - damping * damping)
-    private val peak = 1 + exp(-decay * PI)
-    private val fullMs = 1000 * PI / sqrt(480 * (1 - damping * damping))
+// Closed-form damped spring. Retargeting keeps the current position and speed.
+class Spring(value: Float) {
+    var value = value
+        private set
+    var target = value
+        private set
+    private var speed = 0.0
+    private var offset = 0.0
+    private var push = 0.0
+    private var rate = 1.0
+    private var damping = 1.0
 
-    fun ease(fraction: Float): Float {
-        if (fraction <= 0f) return 0f
-        if (fraction >= 1f) return 1f
-        val angle = fraction * PI
-        return ((1 - exp(-decay * angle) * (cos(angle) + decay * sin(angle))) / peak).toFloat()
+    fun snap(to: Float) {
+        value = to
+        target = to
+        speed = 0.0
+        restart()
     }
 
-    fun durationMs(from: Float, to: Float): Long =
-        (fullMs * sqrt(abs(to - from))).roundToLong()
+    fun aim(to: Float, stiffness: Float, damping: Float) {
+        target = to
+        rate = sqrt(stiffness.toDouble())
+        this.damping = damping.toDouble()
+        restart()
+    }
 
-    fun needsLargeWindow(open: Boolean, progress: Float) = open || progress > 0f
+    fun restart() {
+        offset = (value - target).toDouble()
+        push = speed
+    }
 
-    fun detailsAlpha(progress: Float): Int =
-        (255 * ((progress - .34f) / .66f).coerceIn(0f, 1f)).roundToInt()
+    fun at(seconds: Float) {
+        val decay = exp(-damping * rate * seconds)
+        val position: Double
+        if (damping >= 1.0) {
+            val slope = push + rate * offset
+            position = offset + slope * seconds
+            speed = (slope - rate * position) * decay
+        } else {
+            val wave = rate * sqrt(1 - damping * damping)
+            val side = (push + damping * rate * offset) / wave
+            val c = cos(wave * seconds)
+            val s = sin(wave * seconds)
+            position = offset * c + side * s
+            speed = (wave * (side * c - offset * s) - damping * rate * position) * decay
+        }
+        value = (target + position * decay).toFloat()
+    }
+}
+
+object PanelMotion {
+    const val SETTLE_MS = 460L
+    // Room below the open panel for the spring to overshoot.
+    const val HEADROOM = 8
+
+    fun aim(x: Spring, y: Spring, open: Boolean) {
+        if (open) {
+            x.aim(1f, 900f, 1f)
+            y.aim(1f, 420f, .72f)
+        } else {
+            x.aim(0f, 700f, 1f)
+            y.aim(0f, 700f, 1f)
+        }
+    }
+
+    fun compactAlpha(x: Float) = 1f - (x / .25f).coerceIn(0f, 1f)
+    fun detailsAlpha(y: Float) = ((y - .45f) / .4f).coerceIn(0f, 1f)
+    fun controlsAlpha(y: Float) = ((y - .75f) / .25f).coerceIn(0f, 1f)
+    // The old content leaves in 90 ms, the new one arrives from 50 ms.
+    fun leaving(ms: Float) = 1f - (ms / 90f).coerceIn(0f, 1f)
+    fun arriving(ms: Float) = 1f - (1f - ((ms - 50f) / 180f).coerceIn(0f, 1f)).pow(3)
 }
 
 // Only a playback transition may linger. Privacy and lifecycle gates always win.

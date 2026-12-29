@@ -21,10 +21,11 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class ActivityPanel(
     context: Context,
-    val resize: () -> Unit,
+    resize: () -> Unit,
     val cycle: (Int) -> Unit,
     val action: (String) -> Unit
 ) : View(context) {
@@ -46,9 +47,15 @@ class ActivityPanel(
     }
     private val olive = 0xffd6e5a8.toInt()
     private val surface = 0xff282d20.toInt()
-    private var current: LiveItem? = null
-    private var body: StaticLayout? = null
-    private var sender = ""
+    private class Face(var item: LiveItem, var hidden: Boolean) {
+        var body: StaticLayout? = null
+        var sender = ""
+    }
+    private var face: Face? = null
+    private var previous: Face? = null
+    private val current get() = face?.item
+    private var swap: ValueAnimator? = null
+    private var swapMs = SWAP_MS
     private val hold = Runnable {
         if (!tracking) return@Runnable
         tracking = false
@@ -58,80 +65,94 @@ class ActivityPanel(
     }
     private var multiple = false
     // Nothing to show: only the touch zone around the camera remains.
-    private val hidden get() = current?.kind == "quick" && !multiple
-    private var progress = 0f
-    private var animator: ValueAnimator? = null
+    val hidden get() = face?.hidden == true
+    private val motion = Unfold(this, HIDDEN, resize)
     private var tracking = false
     private var pressed: String? = null
     private var startX = 0f
     private var startY = 0f
     var topBar = 0
-    var open = false
-        private set
-    val animating get() = animator != null
-    val needsLargeWindow get() = PanelMotion.needsLargeWindow(open, progress)
+    val open get() = motion.open
+    val animating get() = motion.animating || swap != null
+    val needsLargeWindow get() = motion.large
+    val compactWidth get() = when (max(motion.rest.value, motion.rest.target)) {
+        in 0f..HIDDEN -> 96
+        in 0f..NORMAL -> 148
+        else -> 200
+    }
 
-    fun bind(item: LiveItem, count: Int) {
-        if (current?.kind != item.kind || current?.finished != item.finished) tracking = false
-        if (current != item) body = null
-        current = item
+    /** [over] is true when another capsule of the normal size still lies underneath. */
+    fun bind(item: LiveItem, count: Int, over: Boolean = false) {
+        val before = face
+        val hide = item.kind == "quick" && count < 2
+        val rest = if (hide) HIDDEN else if (item.kind == "message") WIDE else NORMAL
+        if (before?.item?.kind != item.kind || before.item.finished != item.finished) tracking = false
+        if (before == null) motion.rest.snap(if (over) NORMAL else rest)
+        if (before == null || before.item.kind != item.kind) {
+            face = Face(item, hide)
+            if (before != null) {
+                motion.expand(false)
+                change(before)
+            }
+        } else {
+            if (before.item != item) before.body = null
+            before.item = item
+            before.hidden = hide
+        }
         multiple = count > 1
+        motion.rest(rest)
         contentDescription = "${item.title}, ${item.value}"
         invalidate()
     }
 
-    private fun stopMotion() {
-        val previous = animator
-        animator = null
-        previous?.cancel()
+    private fun stopSwap() {
+        val running = swap
+        swap = null
+        running?.cancel()
+        previous = null
+        swapMs = SWAP_MS
+    }
+
+    private fun change(old: Face) {
+        stopSwap()
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        previous = old
+        swapMs = 0f
+        swap = ValueAnimator.ofFloat(0f, SWAP_MS).apply {
+            duration = SWAP_MS.toLong()
+            interpolator = null
+            addUpdateListener { swapMs = it.animatedValue as Float; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (swap !== animation) return
+                    stopSwap()
+                    invalidate()
+                }
+            })
+            start()
+        }
     }
 
     fun clear() {
-        stopMotion()
-        current = null
-        body = null
+        stopSwap()
+        motion.clear()
+        face = null
         contentDescription = null
         tracking = false
         removeCallbacks(hold)
-        open = false
-        progress = 0f
         invalidate()
     }
 
     fun collapse() = expand(false)
 
+    /** Shrinks to the size shared with the music capsule that fades in above. */
+    fun leave() {
+        collapse()
+        motion.rest(NORMAL)
+    }
+
     private fun expand(show: Boolean) {
-        if (current == null || show == open) return
-        stopMotion()
-        open = show
-        if (show) resize()
-        val target = if (show) 1f else 0f
-        val ms = PanelMotion.durationMs(progress, target)
-        if (ms == 0L || !ValueAnimator.areAnimatorsEnabled()) {
-            progress = target
-            if (!show) resize()
-            invalidate()
-            return
-        }
-        val motion = ValueAnimator.ofFloat(progress, target).apply {
-            duration = ms
-            setInterpolator { PanelMotion.ease(it) }
-            addUpdateListener {
-                progress = it.animatedValue as Float
-                invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (animator !== animation) return
-                    animator = null
-                    progress = target
-                    if (!show) resize()
-                    invalidate()
-                }
-            })
-        }
-        animator = motion
-        motion.start()
+        if (current != null) motion.expand(show)
     }
 
     private val LiveItem.clock get() = kind == "timer" || kind == "watch"
@@ -139,7 +160,7 @@ class ActivityPanel(
 
     private fun buttonAt(x: Float, y: Float, item: LiveItem): String? {
         val w = width / dp
-        if (!open || animating || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
+        if (!motion.ready || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
             !item.twoButtons -> if (item.clock) "reset" else "dismiss"
             x/dp < w/2 - 4 -> if (item.clock) "toggle" else "act"
@@ -294,79 +315,109 @@ class ActivityPanel(
         label(text,(left+right)/2,136f,15f,right-left-22,if (primary) Color.BLACK else olive,true)
     }
 
-    private fun Canvas.message(item: LiveItem, w: Float) {
-        val text = body ?: run {
-            sender = TextUtils.ellipsize(item.title, TextPaint().apply {
+    private fun Canvas.message(face: Face, w: Float) {
+        val item = face.item
+        val text = face.body?.takeIf { it.width == (w-48).toInt() } ?: run {
+            face.sender = TextUtils.ellipsize(item.title, TextPaint().apply {
                 typeface = Typeface.DEFAULT_BOLD; textSize = 16f }, w-48, TextUtils.TruncateAt.END).toString()
             StaticLayout.Builder.obtain(item.value, 0, item.value.length,
             TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f; color = Color.WHITE }, (w-48).toInt())
             .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).build().also { body = it }
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).build().also { face.body = it }
         }
-        label(sender,24f,34f,16f,w-48,olive)
+        label(face.sender,24f,34f,16f,w-48,olive)
         save()
         translate(24f,46f)
         text.draw(this)
         restore()
-        if (item.action != null) {
-            button(16f,w/2-4,item.action,true)
-            button(w/2+4,w-16,"Закрити",false)
-        } else button(16f,w-16,"Закрити",true)
     }
 
-    private fun Canvas.details(item: LiveItem, w: Float) {
-        if (item.kind == "message") return message(item, w)
-        val mid = w/2
-        val title = if (item.finished) "Час вийшов" else item.title
-        label(title,24f,34f,16f,w-126,olive)
+    private fun Canvas.details(face: Face, w: Float) {
+        val item = face.item
+        if (item.kind == "message") return message(face, w)
+        label(if (item.finished) "Час вийшов" else item.title,24f,34f,16f,w-126,olive)
         label(item.value,22f,84f,if (item.clock) 48f else 36f,w-124,Color.WHITE)
         ink.color = surface
         drawCircle(w-54,54f,32f,ink)
-        symbol(item,w-54,54f,1.55f)
-        when {
-            item.twoButtons -> {
-                button(16f,mid-4,item.action ?: if (item.running) "Пауза" else "Старт",true)
-                button(mid+4,w-16,if (item.kind == "quick") "Усі дії" else "Скинути",false)
-            }
-            item.finished -> button(16f,w-16,"Скинути",true)
-            else -> button(16f,w-16,if (item.kind == "quick") "Усі дії" else "Закрити",true)
+    }
+
+    private fun Canvas.buttons(item: LiveItem, w: Float) {
+        val mid = w/2
+        val close = if (item.kind == "quick") "Усі дії" else if (item.clock) "Скинути" else "Закрити"
+        if (item.twoButtons) {
+            button(16f,mid-4,item.action ?: if (item.running) "Пауза" else "Старт",true)
+            button(mid+4,w-16,close,false)
+        } else button(16f,w-16,close,true)
+    }
+
+    private inline fun Canvas.fade(opacity: Float, w: Float, h: Float, draw: () -> Unit) {
+        if (opacity <= 0f) return
+        val layer = if (opacity < 1f) saveLayerAlpha(0f,0f,w,h,(255*opacity).roundToInt()) else save()
+        draw()
+        restoreToCount(layer)
+    }
+
+    private fun Canvas.face(face: Face, half: Float, w: Float, h: Float) {
+        val item = face.item
+        val mid = w/2
+        val cy = h/2
+        val x = motion.x
+        val y = motion.y.coerceAtMost(1f)
+        val message = item.kind == "message"
+        val compact = if (face.hidden) 0f else PanelMotion.compactAlpha(x)
+        val details = PanelMotion.detailsAlpha(y)
+        fade(details,w,h+175) {
+            translate(0f,h-24*(1-y))
+            details(face,w)
         }
+        fade(PanelMotion.controlsAlpha(y),w,h+175) {
+            translate(0f,h)
+            buttons(item,w)
+        }
+        val iconX = mid-half+24
+        if (message) {
+            if (compact > 0f) symbol(item,iconX,cy,1f,(255*compact).roundToInt())
+        } else {
+            // One icon travels between both layouts instead of fading in place.
+            val shown = if (face.hidden) details else 1f
+            if (shown > 0f) symbol(item,iconX+(w-54-iconX)*x,cy+(h+54-cy)*y,1f+.55f*x,(255*shown).roundToInt())
+        }
+        if (compact > 0f) label(item.short,mid+if (message) 52 else 44,cy+5,14f,if (message) 60f else 46f,
+            Color.argb((255*compact).roundToInt(),214,229,168),true)
     }
 
     override fun onDraw(canvas: Canvas) = with(canvas) {
-        val item = current ?: return@with
-        if (hidden && progress == 0f) return@with
+        val face = face ?: return@with
+        val rest = motion.rest.value.coerceAtLeast(HIDDEN)
+        if (hidden && motion.y == 0f && rest == HIDDEN) return@with
         scale(dp,dp)
         val w = width / dp
         val h = topBar / dp
         val mid = w/2
         val cy = h/2
-        val rest = if (hidden) 20f else 72f
-        val half = rest + (mid-rest)*progress
-        val bottom = cy+20 + (h+175-cy-20)*progress
+        val half = min(mid, rest + (mid-rest)*motion.x)
+        val bottom = cy+20 + (h+175-cy-20)*motion.y
         ink.color = Color.BLACK
-        val r = 20 + 14*progress
+        val r = 20 + 14*motion.x
         drawRoundRect(mid-half,cy-20,mid+half,bottom,r,r,ink)
-        val reveal = PanelMotion.detailsAlpha(progress)
-        if (!hidden && reveal < 255) symbol(item,mid-48,cy,1f,255-reveal)
+        clipRect(mid-half,cy-20,mid+half,bottom)
         if (multiple) {
             ink.color = olive
-            ink.alpha = 255-reveal
+            ink.alpha = (255*PanelMotion.compactAlpha(motion.x)).roundToInt()
             drawCircle(mid-30,cy,2.5f,ink)
         }
-        if (reveal < 255 && !hidden) {
-            label(item.short,mid+44,cy+5,14f,46f,Color.argb(255-reveal,214,229,168),true)
+        previous?.let {
+            val out = PanelMotion.leaving(swapMs)
+            fade(out,w,h+175) { translate(-12*(1-out),0f); face(it,half,w,h) }
         }
-        if (reveal > 0) {
-            // Fit the whole control group inside the moving panel, including rounded corners.
-            val factor = min(2*half/w, (bottom-h)/175f).coerceIn(0f,1f)
-            save()
-            translate(0f,h)
-            scale(factor,factor,mid,0f)
-            if (reveal < 255) saveLayerAlpha(0f,0f,w,175f,reveal)
-            details(item,w)
-            if (reveal < 255) restore()
-            restore()
-        }
+        val arrive = PanelMotion.arriving(swapMs)
+        fade(arrive,w,h+175) { translate(12*(1-arrive),0f); face(face,half,w,h) }
+    }
+
+    private companion object {
+        const val HIDDEN = 20f
+        const val NORMAL = 72f
+        const val WIDE = 98f
+        const val SWAP_MS = 240f
     }
 }

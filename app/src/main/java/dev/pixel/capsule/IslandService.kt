@@ -14,17 +14,18 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
 import android.view.accessibility.AccessibilityEvent
 
 class IslandService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java)!! }
-    private val view: Player by lazy { Player(this, ::resize).also {
+    private val view: Player by lazy { Player(this, ::resizeMusic).also {
         it.cycle = ::cycle
         it.dismiss = { music.dismissPaused() }
     } }
-    private val panel by lazy { ActivityPanel(this, ::resize, ::cycle, ::act) }
+    private val panel by lazy { ActivityPanel(this, ::resizePanel, ::cycle, ::act) }
     private val connections by lazy { Connections(this, ::connection) }
     private val handler = Handler(Looper.getMainLooper())
     private val tick = Runnable { render() }
@@ -46,6 +47,9 @@ class IslandService : AccessibilityService() {
     private var attached = false
     private var exiting = false
     private var transitionId = 0L
+    // The previous capsule stays below the new one until the new one is opaque.
+    private var leaving: View? = null
+    private val dropLeaving = Runnable { finishLeaving() }
     private val params = LP(1,1,LP.TYPE_ACCESSIBILITY_OVERLAY,
         LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_WATCH_OUTSIDE_TOUCH or
         LP.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply {
@@ -205,11 +209,49 @@ class IslandService : AccessibilityService() {
     }
 
     private fun clearPanel() {
+        if (leaving === panel) finishLeaving()
         if (!panelAttached) return
         panelAttached = false
         panel.animate().cancel()
         panel.clear()
         wm.removeViewImmediate(panel)
+    }
+
+    private fun finishLeaving() {
+        val old = leaving ?: return
+        leaving = null
+        handler.removeCallbacks(dropLeaving)
+        if (old === panel) panel.clear() else view.clear()
+        val lp = if (old === panel) panelParams else params
+        lp.flags = lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
+        wm.removeViewImmediate(old)
+    }
+
+    /** Returns the first opacity of the capsule that replaces [old], or null with nothing left below it. */
+    private fun retire(old: View): Float? {
+        val music = old === view
+        if (!(if (music) attached else panelAttached)) return null
+        if (!ValueAnimator.areAnimatorsEnabled() || (if (music) exiting else panel.hidden && !panel.open)) {
+            if (music) detach() else clearPanel()
+            return null
+        }
+        // The replacement was itself on its way out, so it must not blink.
+        val start = if (leaving != null) 1f else 0f
+        finishLeaving()
+        val open = cardOpen()
+        old.animate().cancel()
+        old.alpha = 1f
+        old.scaleX = 1f
+        old.scaleY = 1f
+        val lp = if (music) params else panelParams
+        lp.flags = lp.flags or LP.FLAG_NOT_TOUCHABLE
+        if (music) attached = false else panelAttached = false
+        leaving = old
+        wm.updateViewLayout(old, lp)
+        if (music) { view.cancelGestures(); view.expand(false) } else panel.leave()
+        val ms = if (open) 460L else 300L
+        handler.postDelayed(dropLeaving, (ms * ValueAnimator.getDurationScale()).toLong())
+        return start
     }
 
     private fun render(rebind: Boolean = false) {
@@ -222,6 +264,7 @@ class IslandService : AccessibilityService() {
             pinned = null
             clearPanel()
             detach()
+            finishLeaving()
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -256,7 +299,6 @@ class IslandService : AccessibilityService() {
         if (choices.size == 1 || choices.none { it.kind == pinned }) pinned = null
         if (flashes.isEmpty()) prioritizeFlash = false
         val current = Activities.current(choices, flashes, prioritizeFlash, pinned)
-        val changed = selected != current?.kind
         selected = current?.kind.orEmpty()
         if (choices.size == 1 && attached && controller == null) {
             // Let the music capsule finish its exit before the idle touch zone returns.
@@ -266,21 +308,17 @@ class IslandService : AccessibilityService() {
             selected = "quick"
         }
         if (current == null || current.kind == "music") {
-            clearPanel()
+            val start = retire(panel)
             view.otherActivities = (choices.size - 2).coerceAtLeast(0)
-            if (rebind || !attached || exiting || current == null) displayMusic(controller)
+            if (rebind || !attached || exiting || current == null) displayMusic(controller, start)
             return
         }
-        detach()
-        if (changed) clearPanel()
-        panel.bind(current, if (current.kind == "quick") choices.size else choices.size - 1)
-        if (panelAttached) {
-            val width = panelParams.width
+        val start = retire(view)
+        if (leaving === panel) finishLeaving()
+        panel.bind(current, if (current.kind == "quick") choices.size else choices.size - 1, start != null)
+        if (!panelAttached) {
             sizePanel()
-            if (panelParams.width != width) wm.updateViewLayout(panel, panelParams)
-        } else {
-            sizePanel()
-            val animate = ValueAnimator.areAnimatorsEnabled()
+            val animate = ValueAnimator.areAnimatorsEnabled() && start != 1f
             panel.alpha = if (animate) 0f else 1f
             try {
                 wm.addView(panel, panelParams)
@@ -302,6 +340,7 @@ class IslandService : AccessibilityService() {
     }
 
     private fun detach() {
+        if (leaving === view) finishLeaving()
         if (!attached) return
         cancelPresence()
         view.clear()
@@ -309,7 +348,7 @@ class IslandService : AccessibilityService() {
         wm.removeViewImmediate(view)
     }
 
-    private fun displayMusic(controller: MediaController?) {
+    private fun displayMusic(controller: MediaController?, start: Float? = null) {
         val animated = ValueAnimator.areAnimatorsEnabled()
         val change = overlayChange(allowed(), controller != null, attached, exiting, animated)
         when (change) {
@@ -332,13 +371,14 @@ class IslandService : AccessibilityService() {
                 view.clear()
             }
             OverlayChange.ENTER -> {
-                view.alpha = if (animated) 0f else 1f
-                view.scaleX = if (animated) .76f else 1f
+                if (leaving === view) finishLeaving()
+                view.alpha = if (animated) start ?: 0f else 1f
+                view.scaleX = if (animated && start == null) .76f else 1f
                 view.scaleY = view.scaleX
             }
         }
         view.bind(checkNotNull(controller))
-        resize()
+        resizeMusic()
         if (!attached) {
             try { wm.addView(view, params); attached = true }
             catch (_: WindowManager.BadTokenException) { view.clear(); return }
@@ -353,26 +393,23 @@ class IslandService : AccessibilityService() {
         }
     }
 
-    private fun resize() {
-        if (panelAttached) {
-            sizePanel()
-            wm.updateViewLayout(panel, panelParams)
-            return
-        }
-        if (selected != "music" && !attached) return
-        size(params, view.needsLargeWindow) { view.topBar = it }
+    private fun resizePanel() {
+        if (!panelAttached && leaving !== panel) return
+        val old = panelParams.width to panelParams.height
+        sizePanel()
+        if (old != panelParams.width to panelParams.height) wm.updateViewLayout(panel, panelParams)
+    }
+
+    private fun resizeMusic() {
+        size(params, view.needsLargeWindow, 148) { view.topBar = it }
         view.pivotX = params.width / 2f
         view.pivotY = view.topBar / 2f
-        if (attached) wm.updateViewLayout(view,params)
+        if (attached || leaving === view) wm.updateViewLayout(view,params)
     }
 
-    private fun sizePanel() {
-        size(panelParams, panel.needsLargeWindow) { panel.topBar = it }
-        if (choices.size == 1 && !panel.needsLargeWindow)
-            panelParams.width = (96 * resources.displayMetrics.density).toInt()
-    }
+    private fun sizePanel() = size(panelParams, panel.needsLargeWindow, panel.compactWidth) { panel.topBar = it }
 
-    private fun size(lp: LP, expanded: Boolean, setTop: (Int) -> Unit) {
+    private fun size(lp: LP, expanded: Boolean, compact: Int, setTop: (Int) -> Unit) {
         val metrics = wm.currentWindowMetrics
         val cut = metrics.windowInsets.displayCutout?.boundingRectTop
         val d = resources.displayMetrics.density
@@ -380,13 +417,13 @@ class IslandService : AccessibilityService() {
         val lens = if(cut!=null && !cut.isEmpty) cut.centerY() else (24*d).toInt()
         val top = maxOf((48*d).toInt(), lens*2)
         setTop(top)
-        lp.width = if (expanded) w-(24*d).toInt() else minOf((148*d).toInt(), w/2)
-        lp.height = top + if (expanded) (176*d).toInt() else 0
+        lp.width = if (expanded) w-(24*d).toInt() else minOf((compact*d).toInt(), w/2)
+        lp.height = top + if (expanded) ((176 + PanelMotion.HEADROOM)*d).toInt() else 0
     }
 
     override fun onConfigurationChanged(config:Configuration) {
         super.onConfigurationChanged(config)
-        if(bound) { clearPanel(); music.stop(); sync() }
+        if(bound) { finishLeaving(); clearPanel(); music.stop(); sync() }
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() { if(panelAttached) panel.collapse() else if(bound) view.expand(false) }

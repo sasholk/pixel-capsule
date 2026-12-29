@@ -112,7 +112,7 @@ class Spring(value: Float) {
 object PanelMotion {
     const val SETTLE_MS = 460L
     // Room below the open panel for the spring to overshoot.
-    const val HEADROOM = 8
+    const val ROOM = 1.06f
 
     fun aim(x: Spring, y: Spring, open: Boolean) {
         if (open) {
@@ -149,14 +149,15 @@ fun overlayChange(allowed: Boolean, playing: Boolean, attached: Boolean, exiting
 data class LiveItem(
     val kind: String, val title: String, val value: String,
     val running: Boolean = false, val finished: Boolean = false,
-    val short: String = value, val action: String? = null
+    val short: String = value, val action: String? = null, val gym: GymCard? = null
 )
 
 object Activities {
     fun ordered(clocks: List<LiveItem>, events: List<LiveItem>, music: Boolean,
-                grid: LiveItem? = null) = buildList {
+                grid: LiveItem? = null, gym: LiveItem? = null) = buildList {
         addAll(clocks.filter { it.finished })
         addAll(events)
+        if (gym != null) add(gym)
         addAll(clocks.filterNot { it.finished }.sortedBy { it.kind != "timer" })
         if (music) add(LiveItem("music", "YouTube Music", ""))
         if (grid != null && events.none { it.kind == grid.kind }) add(grid)

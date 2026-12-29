@@ -136,6 +136,23 @@ abstract class OliveActivity : Activity() {
         }
     }
 
+    protected fun page(block: LinearLayout.() -> Unit): ScrollView {
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(28))
+            block()
+        }
+        return ScrollView(this).apply {
+            setBackgroundColor(0xff13150f.toInt())
+            addView(list)
+            setOnApplyWindowInsetsListener { v, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
+            }
+        }.also { setContentView(it) }
+    }
+
     /** Content of the dialog screens opened from the capsule. */
     protected fun show(block: LinearLayout.() -> Unit) {
         val list = LinearLayout(this).apply {
@@ -259,10 +276,8 @@ class MainActivity : OliveActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(28))
-            line("PIXEL CAPSULE    /    0.7", 13f, olive).letterSpacing = .1f
+        scroll = page {
+            line("PIXEL CAPSULE    /    0.13", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)
@@ -271,6 +286,7 @@ class MainActivity : OliveActivity() {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }
             }
+            button("Тренування", true) { startActivity(Intent(this@MainActivity, GymActivity::class.java)) }
             clock("timer")
             clock("watch")
             card {
@@ -296,16 +312,6 @@ class MainActivity : OliveActivity() {
                 button("Відкрити демо") { startActivity(Intent(this@MainActivity, DemoActivity::class.java)) }
             }
         }
-        scroll = ScrollView(this).apply {
-            setBackgroundColor(0xff13150f.toInt())
-            addView(list)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                insets
-            }
-        }
-        setContentView(scroll)
     }
 
     override fun onResume() {

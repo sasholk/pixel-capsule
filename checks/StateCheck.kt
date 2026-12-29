@@ -48,8 +48,8 @@ private fun checkPanelMotion() {
     check(PanelMotion.detailsAlpha(0f) == 0f && PanelMotion.detailsAlpha(1f) == 1f)
     check(PanelMotion.compactAlpha(0f) == 1f && PanelMotion.controlsAlpha(1f) == 1f)
     val end = PanelMotion.SETTLE_MS / 1000f
-    // The panel grows by 175 dp plus the rest of the camera row at most.
-    val limit = 1f + PanelMotion.HEADROOM / 200f
+    // Slightly below ROOM: the panel also covers a part of the camera row.
+    val limit = PanelMotion.ROOM - .005f
     for (hz in listOf(60, 90, 120)) {
         val frames = (end * hz).toInt()
         for (turn in 1..frames) {

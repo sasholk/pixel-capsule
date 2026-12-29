@@ -564,6 +564,63 @@ class CapsuleSmoke : Instrumentation() {
             expect("24-power-expired", null)
         }
         exerciseSources()
+        exerciseGym()
+    }
+
+    private fun exerciseGym() {
+        val ctx = targetContext
+        fun press(fraction: Float, down: Float) {
+            var x = 0f
+            var y = 0f
+            runOnMainSync {
+                val panel = checkNotNull(activityPanel())
+                val loc = IntArray(2)
+                panel.getLocationOnScreen(loc)
+                x = loc[0] + panel.width * fraction
+                y = loc[1] + panel.topBar + down * panel.resources.displayMetrics.density
+            }
+            touch(x, y)
+        }
+        fun sets() = Workout.book(ctx).exercises[0].sessions.last().sets
+        fun open(activity: Class<*>) = ctx.startActivity(android.content.Intent(ctx, activity)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            runOnMainSync {
+                Workout.save(ctx, GymBook.read("# День\nСтанок А\n40х12 // 45х12 // 50х10\nСтанок Б\n20х12 // 20х12"))
+                Workout.start(ctx, 0)
+            }
+            expect("30-gym", false, "gym")
+            tapClock(toggle = false)
+            expect("30-gym-open", true, "gym")
+            press(.68f, 195f) // One repetition less.
+            press(.5f, 264f)
+            await("gym set saved") { sets().size == 1 && sets()[0] == GymSet(45.0, 11) && Clocks.timerLeft(ctx) != null }
+            expect("30-gym-rest", true, "gym")
+            press(.6f, 264f)
+            await("gym rest skipped") { Clocks.timerLeft(ctx) == null }
+            press(.5f, 264f)
+            await("gym second set") { sets().size == 2 }
+            press(.6f, 264f)
+            await("gym second rest skipped") { Clocks.timerLeft(ctx) == null }
+            press(.5f, 264f)
+            await("gym exercise finished") { sets().size == 3 }
+            expect("30-gym-next-time", true, "gym")
+            press(.75f, 163f)
+            await("gym keeps the weight") { Workout.book(ctx).exercises[0].sessions.last().harder == false }
+            press(.6f, 264f)
+            await("gym next exercise") { Workout.index(ctx) == 1 }
+            open(GymActivity::class.java)
+            screen("31-gym-list", "Станок Б")
+            open(GymTextActivity::class.java)
+            screen("32-gym-text", "Усі записи")
+            shell("input keyevent HOME")
+        } finally {
+            runOnMainSync {
+                Workout.finish(ctx)
+                Workout.save(ctx, GymBook())
+            }
+        }
+        expect("33-gym-finished", null)
     }
 
     private fun await(what: String, ready: () -> Boolean) {

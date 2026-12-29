@@ -64,11 +64,11 @@ class IslandService : AccessibilityService() {
     private val panelParams = LP().apply { copyFrom(params) }
     private val changes = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "timer", "watch" -> render()
+            "timer", "watch", "gym" -> render()
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "plugs" -> {}
+            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt" -> {}
             else -> sync()
         }
     }
@@ -206,6 +206,11 @@ class IslandService : AccessibilityService() {
                 panel.collapse()
                 startActivity(Intent(this, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+        } else if (selected == "gym") {
+            if (command == "list") {
+                panel.collapse()
+                startActivity(Intent(this, GymActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else Workout.command(this, command)
         } else if (command == "act") {
             ReplyActivity.pending = message ?: return
             startActivity(Intent(this, ReplyActivity::class.java)
@@ -285,6 +290,7 @@ class IslandService : AccessibilityService() {
         events.entries.removeAll { it.value.second <= now }
         if ("message" !in events) message = null
         val grid = gridItem()
+        val gym = Workout.item(this)
         val clocks = Clocks.items(this)
         val done = clocks.any { it.finished }
         val justFinished = done && !completed
@@ -294,7 +300,9 @@ class IslandService : AccessibilityService() {
         }
         completed = done
         val flashes = events.values.sortedByDescending { it.second }.map { it.first }
-        choices = Activities.ordered(clocks, flashes, controller != null, grid) +
+        // During a workout the timer is the rest between sets and belongs to its card.
+        val shown = clocks.filter { gym == null || it.kind != "timer" }
+        choices = Activities.ordered(shown, flashes, controller != null, grid, gym) +
             Activities.quick(clocks.any { it.kind == "timer" })
         val nextTick = if (clocks.any { it.running }) 1000L
             else if (Grid.configured(this)) 30_000L else Long.MAX_VALUE
@@ -411,15 +419,15 @@ class IslandService : AccessibilityService() {
     }
 
     private fun resizeMusic() {
-        size(params, view.needsLargeWindow, 148) { view.topBar = it }
+        size(params, view.needsLargeWindow, 148, 175f) { view.topBar = it }
         view.pivotX = params.width / 2f
         view.pivotY = view.topBar / 2f
         if (attached || leaving === view) wm.updateViewLayout(view,params)
     }
 
-    private fun sizePanel() = size(panelParams, panel.needsLargeWindow, panel.compactWidth) { panel.topBar = it }
+    private fun sizePanel() = size(panelParams, panel.needsLargeWindow, panel.compactWidth, panel.depth) { panel.topBar = it }
 
-    private fun size(lp: LP, expanded: Boolean, compact: Int, setTop: (Int) -> Unit) {
+    private fun size(lp: LP, expanded: Boolean, compact: Int, depth: Float, setTop: (Int) -> Unit) {
         val metrics = wm.currentWindowMetrics
         val cut = metrics.windowInsets.displayCutout?.boundingRectTop
         val d = resources.displayMetrics.density
@@ -428,7 +436,7 @@ class IslandService : AccessibilityService() {
         val top = maxOf((48*d).toInt(), lens*2)
         setTop(top)
         lp.width = if (expanded) w-(24*d).toInt() else minOf((compact*d).toInt(), w/2)
-        lp.height = top + if (expanded) ((176 + PanelMotion.HEADROOM)*d).toInt() else 0
+        lp.height = top + if (expanded) (depth*PanelMotion.ROOM*d).toInt() else 0
     }
 
     override fun onConfigurationChanged(config:Configuration) {

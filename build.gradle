@@ -5,7 +5,7 @@ plugins {
 }
 sourceSets.main.kotlin {
     srcDirs 'checks', 'app/src/main/java'
-    include 'StateCheck.kt', '**/State.kt'
+    include 'StateCheck.kt', '**/State.kt', '**/Gym.kt'
 }
 tasks.register('checkState', JavaExec) {
     dependsOn classes

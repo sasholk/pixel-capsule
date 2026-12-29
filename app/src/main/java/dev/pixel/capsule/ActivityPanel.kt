@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.content.Intent
 import android.text.Layout
@@ -47,6 +48,7 @@ class ActivityPanel(
     }
     private val olive = 0xffd6e5a8.toInt()
     private val surface = 0xff282d20.toInt()
+    private val muted = 0xffc5ccb6.toInt()
     private class Face(var item: LiveItem, var hidden: Boolean) {
         var body: StaticLayout? = null
         var sender = ""
@@ -64,6 +66,10 @@ class ActivityPanel(
         context.startActivity(Intent(context, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private var multiple = false
+    private val hits = mutableListOf<Pair<RectF, String>>()
+    /** Height of the open card below the camera row. It never changes while the card is partly open. */
+    var depth = CARD
+        private set
     // Nothing to show: only the touch zone around the camera remains.
     val hidden get() = face?.hidden == true
     private val motion = Unfold(this, HIDDEN, resize)
@@ -99,6 +105,7 @@ class ActivityPanel(
             before.item = item
             before.hidden = hide
         }
+        if (motion.y == 0f) depth = height(item)
         multiple = count > 1
         motion.rest(rest)
         contentDescription = "${item.title}, ${item.value}"
@@ -152,14 +159,20 @@ class ActivityPanel(
     }
 
     private fun expand(show: Boolean) {
-        if (current != null) motion.expand(show)
+        val item = current ?: return
+        if (show) depth = height(item)
+        motion.expand(show)
     }
 
     private val LiveItem.clock get() = kind == "timer" || kind == "watch"
     private val LiveItem.twoButtons get() = if (clock) !finished else action != null
 
+    private fun height(item: LiveItem) = if (item.gym != null) GYM else CARD
+
     private fun buttonAt(x: Float, y: Float, item: LiveItem): String? {
         val w = width / dp
+        if (item.gym != null) return if (!motion.ready) null else
+            hits.firstOrNull { it.first.contains(x/dp, (y-topBar)/dp) }?.second
         if (!motion.ready || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
             !item.twoButtons -> if (item.clock) "reset" else "dismiss"
@@ -193,7 +206,8 @@ class ActivityPanel(
                 tracking = true
                 startX = event.x
                 startY = event.y
-                postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                if (item.gym == null || pressed == null)
+                    postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE ->
                 if (max(abs(event.x-startX), abs(event.y-startY)) > slop) removeCallbacks(hold)
@@ -212,7 +226,8 @@ class ActivityPanel(
                 when {
                     dx > dy && dx >= 36*dp -> if (!hidden) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        cycle(if (event.x < startX) 1 else -1)
+                        val next = event.x < startX
+                        if (open && item.gym != null) action(if (next) "next" else "prev") else cycle(if (next) 1 else -1)
                     }
                     dy >= dx && dy >= 36*dp && hidden && !open -> if (event.y > startY) action("shade")
                     dy >= dx && dy >= 36*dp -> expand(event.y > startY)
@@ -267,6 +282,14 @@ class ActivityPanel(
                 drawLine(4f,-10f,4f,-5f,ink)
                 drawRoundRect(-7f,-5f,7f,4f,3f,3f,ink)
                 drawLine(0f,4f,0f,10f,ink)
+            }
+            "gym" -> {
+                drawLine(-4f,0f,4f,0f,ink)
+                ink.strokeWidth = 3f
+                for (side in -1..1 step 2) {
+                    drawLine(side*4.5f,-6f,side*4.5f,6f,ink)
+                    drawLine(side*8.5f,-3.5f,side*8.5f,3.5f,ink)
+                }
             }
             "quick" -> {
                 ink.style = Paint.Style.FILL
@@ -332,8 +355,86 @@ class ActivityPanel(
         restore()
     }
 
+    private fun Canvas.tile(left: Float, top: Float, right: Float, bottom: Float, text: String, command: String?,
+                            primary: Boolean = false, size: Float = 16f) {
+        val r = min(24f, (bottom-top)/2)
+        ink.color = if (primary) olive else surface
+        drawRoundRect(left,top,right,bottom,r,r,ink)
+        if (command != null && command == pressed) {
+            ink.color = if (primary) 0x33000000 else 0x33ffffff
+            drawRoundRect(left,top,right,bottom,r,r,ink)
+        }
+        if (command != null) hits.add(RectF(left,top,right,bottom) to command)
+        label(text,(left+right)/2,(top+bottom)/2+size*.35f,size,right-left-12,if (primary) Color.BLACK else Color.WHITE,true)
+    }
+
+    private fun Canvas.stepper(left: Float, right: Float, value: String, unit: String, command: String) {
+        ink.color = 0xff1d2217.toInt()
+        drawRoundRect(left,98f,right,228f,24f,24f,ink)
+        label(value,(left+right)/2,138f,38f,right-left-20,Color.WHITE,true)
+        label(unit,(left+right)/2,158f,13f,right-left-16,muted,true)
+        val mid = (left+right)/2
+        tile(left+8,170f,mid-3,220f,"−","$command-",size = 24f)
+        tile(mid+3,170f,right-8,220f,"+","$command+",size = 24f)
+    }
+
+    private fun Canvas.gym(card: GymCard, w: Float) {
+        hits.clear()
+        val mid = w/2
+        val laps = card.load == Load.LAPS
+        label(card.name,mid,26f,18f,w-124,Color.WHITE,true)
+        hits.add(RectF(64f,0f,w-64,42f) to "list")
+        for ((x, sign, command) in listOf(Triple(36f,"‹","prev"), Triple(w-36,"›","next"))) {
+            val works = if (command == "prev") card.before else card.after
+            label(sign,x,28f,26f,40f,if (works) olive else 0xff4a5040.toInt(),true)
+            if (works) hits.add(RectF(x-24,0f,x+24,44f) to command)
+        }
+        val cell = (w-32+6)/card.sets.size
+        card.sets.forEachIndexed { i, planned ->
+            val now = i == card.cursor
+            val set = if (now) card.current else planned
+            val left = 16+i*cell
+            ink.color = if (now) olive else if (i < card.done) 0xff3f4a2a.toInt() else 0xff1d2217.toInt()
+            drawRoundRect(left,44f,left+cell-6,90f,14f,14f,ink)
+            val color = if (now) Color.BLACK else if (i < card.done) olive else muted
+            label(GymBook.number(set.weight),left+cell/2-3,64f,16f,cell-12,color,true)
+            label(if (laps) "кіл" else "× ${set.reps}${set.note}",left+cell/2-3,81f,13f,cell-12,color,true)
+            if (i < card.done) hits.add(RectF(left,42f,left+cell-6,92f) to "edit$i")
+        }
+        val rest = card.rest
+        when {
+            card.next != null && !card.editing -> {
+                label("Наступного разу " + card.next.joinToString(" · ") { GymBook.number(it.weight) },mid,122f,16f,w-40,Color.WHITE,true)
+                tile(16f,138f,mid-3,188f,"Важче","harder",card.harder)
+                tile(mid+3,138f,w-16,188f,"Так само","same",!card.harder)
+                if (rest != null) tile(16f,238f,96f,290f,GymBook.clock(rest),"more")
+                tile(if (rest != null) 104f else 16f,238f,w-16,290f,if (card.finish) "Завершити" else "Наступна вправа","following",true,17f)
+            }
+            rest != null && !card.editing -> {
+                label(GymBook.clock(rest),mid,172f,68f,w-60,Color.WHITE,true)
+                ink.color = surface
+                drawRoundRect(16f,198f,w-16,204f,3f,3f,ink)
+                ink.color = olive
+                drawRoundRect(16f,198f,16+(w-32)*(rest.toFloat()/card.restOf).coerceAtMost(1f),204f,3f,3f,ink)
+                tile(16f,238f,96f,290f,"+30 с","more")
+                tile(104f,238f,w-16,290f,"Почати ${GymBook.number(card.current.weight)}" +
+                    if (laps) " кіл" else " × ${card.current.reps}","skip",true,17f)
+            }
+            else -> {
+                val weight = GymBook.number(card.current.weight)
+                if (laps) stepper(16f,w-16,weight,card.load.unit,"w") else {
+                    stepper(16f,mid-5,weight,card.load.unit,"w")
+                    stepper(mid+5,w-16,"${card.current.reps}",card.was?.let { "повторень, було ${it.reps}" } ?: "повторень","r")
+                }
+                if (card.editing) tile(16f,238f,mid-4,290f,"Видалити","drop")
+                tile(if (card.editing) mid+4 else 16f,238f,w-16,290f,if (card.editing) "Зберегти" else "Готово","ok",true,17f)
+            }
+        }
+    }
+
     private fun Canvas.details(face: Face, w: Float) {
         val item = face.item
+        item.gym?.let { return gym(it,w) }
         if (item.kind == "message") return message(face, w)
         label(if (item.finished) "Час вийшов" else item.title,24f,34f,16f,w-126,olive)
         label(item.value,22f,84f,if (item.clock) 48f else 36f,w-124,Color.WHITE)
@@ -364,18 +465,19 @@ class ActivityPanel(
         val x = motion.x
         val y = motion.y.coerceAtMost(1f)
         val message = item.kind == "message"
+        val gym = item.gym != null
         val compact = if (face.hidden) 0f else PanelMotion.compactAlpha(x)
         val details = PanelMotion.detailsAlpha(y)
-        fade(details,w,h+175) {
+        fade(details,w,h+depth) {
             translate(0f,h-24*(1-y))
             details(face,w)
         }
-        fade(PanelMotion.controlsAlpha(y),w,h+175) {
+        if (!gym) fade(PanelMotion.controlsAlpha(y),w,h+depth) {
             translate(0f,h)
             buttons(item,w)
         }
         val iconX = mid-half+24
-        if (message) {
+        if (message || gym) {
             if (compact > 0f) symbol(item,iconX,cy,1f,(255*compact).roundToInt())
         } else {
             // One icon travels between both layouts instead of fading in place.
@@ -396,7 +498,7 @@ class ActivityPanel(
         val mid = w/2
         val cy = h/2
         val half = min(mid, rest + (mid-rest)*motion.x)
-        val bottom = cy+20 + (h+175-cy-20)*motion.y
+        val bottom = cy+20 + (h+depth-cy-20)*motion.y
         ink.color = Color.BLACK
         val r = 20 + 14*motion.x
         drawRoundRect(mid-half,cy-20,mid+half,bottom,r,r,ink)
@@ -408,10 +510,10 @@ class ActivityPanel(
         }
         previous?.let {
             val out = PanelMotion.leaving(swapMs)
-            fade(out,w,h+175) { translate(-12*(1-out),0f); face(it,half,w,h) }
+            fade(out,w,h+depth) { translate(-12*(1-out),0f); face(it,half,w,h) }
         }
         val arrive = PanelMotion.arriving(swapMs)
-        fade(arrive,w,h+175) { translate(12*(1-arrive),0f); face(face,half,w,h) }
+        fade(arrive,w,h+depth) { translate(12*(1-arrive),0f); face(face,half,w,h) }
     }
 
     private companion object {
@@ -419,5 +521,7 @@ class ActivityPanel(
         const val NORMAL = 72f
         const val WIDE = 98f
         const val SWAP_MS = 240f
+        const val CARD = 175f
+        const val GYM = 306f
     }
 }

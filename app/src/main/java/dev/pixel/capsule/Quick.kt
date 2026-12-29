@@ -32,6 +32,10 @@ class QuickActivity : OliveActivity() {
                     finish()
                 }
             }
+            button("Тренування") {
+                startActivity(Intent(this@QuickActivity, GymActivity::class.java))
+                finish()
+            }
             flashId = flash()
             flashId?.let { id ->
                 torch = button("Ліхтарик") {

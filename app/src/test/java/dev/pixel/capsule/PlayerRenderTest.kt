@@ -175,6 +175,41 @@ class PlayerRenderTest {
         }
     }
 
+    @Test fun sliderSeeksInsideTheTrack() {
+        val session = MediaSession(RuntimeEnvironment.getApplication(), "SeekFixture")
+        val fixture = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowMediaController>(session.controller)
+        val player = Player(RuntimeEnvironment.getApplication()) {}
+        fun field(name: String) = Player::class.java.getDeclaredField(name).apply { isAccessible = true }.get(player)
+        fun touch(action: Int, x: Float) {
+            val e = android.view.MotionEvent.obtain(0, 0, action, x, 96 + 2*207f, 0)
+            try { player.onTouchEvent(e) } finally { e.recycle() }
+        }
+        fun bind(actions: Long) {
+            fixture.setMetadata(MediaMetadata.Builder().putLong(MediaMetadata.METADATA_KEY_DURATION, 300_000L).build())
+            fixture.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, 0L, 0f, 0L).setActions(actions).build())
+            player.bind(session.controller)
+        }
+        player.topBar = 96
+        player.layout(0, 0, 776, 592)
+        spring(player.motion, "width").snap(1f)
+        spring(player.motion, "height").snap(1f)
+        player.motion.expand(true)
+        spring(player.motion, "height").snap(1f)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        bind(PlaybackState.ACTION_PLAY)
+        touch(android.view.MotionEvent.ACTION_DOWN, 388f)
+        check(field("scrubbing") == false) { "Seeking without support" }
+        touch(android.view.MotionEvent.ACTION_CANCEL, 388f)
+        bind(PlaybackState.ACTION_SEEK_TO)
+        touch(android.view.MotionEvent.ACTION_DOWN, 60f)
+        touch(android.view.MotionEvent.ACTION_MOVE, 388f)
+        check(field("scrubbing") == true && field("scrub") == .5f)
+        touch(android.view.MotionEvent.ACTION_CANCEL, 388f)
+        check(field("scrubbing") == false && field("scrub") == -1f)
+        player.clear()
+        session.release()
+    }
+
     @Test fun renderedSequence() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "RenderFixture")
@@ -198,7 +233,7 @@ class PlayerRenderTest {
             check(context.resources.displayMetrics.density == 2f)
             player.topBar = 96
             for (width in listOf(592, 776)) {
-                player.layout(0, 0, width, 464)
+                player.layout(0, 0, width, 592)
                 var previousArea = 0
                 var previousY = -1
                 var previousDown = 0f
@@ -212,13 +247,13 @@ class PlayerRenderTest {
                     val rising = down.value <= 1f && previousDown <= down.value
                     previousDown = down.value
                     val fraction = down.value.coerceAtMost(1f)
-                    val image = Bitmap.createBitmap(width, 464, Bitmap.Config.ARGB_8888)
+                    val image = Bitmap.createBitmap(width, 592, Bitmap.Config.ARGB_8888)
                     player.draw(Canvas(image))
                     File(path, "panel-$width-$frame.png").outputStream().use {
                         check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
-                    val pixels = IntArray(width * 464)
-                    image.getPixels(pixels, 0, width, 0, 0, width, 464)
+                    val pixels = IntArray(width * 592)
+                    image.getPixels(pixels, 0, width, 0, 0, width, 592)
                     image.recycle()
                     var count = 0
                     var ySum = 0
@@ -244,7 +279,7 @@ class PlayerRenderTest {
                             }
                         }
                     }
-                    val bottom = (88 + 358 * down.value).toInt()
+                    val bottom = (88 + (2*Player.DEPTH + 8) * down.value).toInt()
                     if (bottom > 280) {
                         for (yPixel in bottom-6 until bottom) {
                             for (x in width/2-58..width/2+58) {

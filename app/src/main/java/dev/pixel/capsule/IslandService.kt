@@ -419,7 +419,7 @@ class IslandService : AccessibilityService() {
     }
 
     private fun resizeMusic() {
-        size(params, view.needsLargeWindow, 148, 175f) { view.topBar = it }
+        size(params, view.needsLargeWindow, 148, Player.DEPTH) { view.topBar = it }
         view.pivotX = params.width / 2f
         view.pivotY = view.topBar / 2f
         if (attached || leaving === view) wm.updateViewLayout(view,params)

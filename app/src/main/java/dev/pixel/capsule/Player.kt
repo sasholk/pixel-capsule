@@ -34,11 +34,18 @@ class Player(context:Context, resize:()->Unit) : View(context) {
     private var previousCover: Bitmap? = null
     private var coverAnimator: ValueAnimator? = null
     private var coverAlpha = 255
-    private val petals = Path().apply {
-        for (i in 0..11) addCircle(20*cos(i*PI/6).toFloat(), 20*sin(i*PI/6).toFloat(),
-            9f, Path.Direction.CW)
-        addCircle(0f, 0f, 24f, Path.Direction.CW)
+    private val scallop = Path().apply {
+        for (i in 0 until 360 step 3) {
+            val a = i*PI.toFloat()/180
+            val r = 27.6f + 1.4f*cos(12*a)
+            if (i == 0) moveTo(r, 0f) else lineTo(r*cos(a), r*sin(a))
+        }
+        close()
     }
+    // The chosen moment of the track, below zero when the thumb simply follows the music.
+    private var scrub = -1f
+    private var scrubbing = false
+    private var soughtAt = 0L
     private val redraw = Runnable { invalidate() }
     val motion = Unfold(this, 72f, resize)
     val animating get() = motion.animating
@@ -64,6 +71,7 @@ class Player(context:Context, resize:()->Unit) : View(context) {
         val initial = session == null
         session=controller
         state=controller.playbackState
+        if (!scrubbing && (state?.lastPositionUpdateTime ?: 0L) > soughtAt) scrub = -1f
         val info=controller.metadata
         val desc = info?.description
         val newTitle = desc?.title?.toString().orEmpty().ifBlank { "YouTube Music" }
@@ -74,6 +82,8 @@ class Player(context:Context, resize:()->Unit) : View(context) {
             title = newTitle
             artist = newArtist
             prepareLabels()
+            scrubbing = false
+            scrub = -1f
             changeLabels(!initial && motion.y > 0f)
         }
         duration=info?.getLong(Meta.METADATA_KEY_DURATION) ?: 0
@@ -230,9 +240,6 @@ class Player(context:Context, resize:()->Unit) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         prepareLabels()
-        wave.rewind()
-        wave.moveTo(0f, 0f)
-        for (i in 1..(w/d - 125f).toInt()) wave.lineTo(i.toFloat(), 3*sin(i/8f))
     }
 
     fun clear() {
@@ -257,6 +264,7 @@ class Player(context:Context, resize:()->Unit) : View(context) {
         touch.onTouchEvent(cancel)
         cancel.recycle()
         control=false
+        if (scrubbing) stopScrub(false)
     }
 
     fun expand(value:Boolean) {
@@ -325,10 +333,22 @@ class Player(context:Context, resize:()->Unit) : View(context) {
     private var control=false
     override fun onTouchEvent(e:MotionEvent):Boolean {
         if(e.action==MotionEvent.ACTION_OUTSIDE) { expand(false); return true }
+        if (e.action == MotionEvent.ACTION_DOWN && motion.ready && e.y >= topBar + (SLIDER-27)*d &&
+            duration > 0 && supports(PS.ACTION_SEEK_TO)) {
+            control = false
+            scrubbing = true
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        if (scrubbing) {
+            scrubTo(e.x)
+            if (e.action == MotionEvent.ACTION_UP) stopScrub(true)
+            else if (e.actionMasked == MotionEvent.ACTION_CANCEL) stopScrub(false)
+            return true
+        }
         if(e.action==MotionEvent.ACTION_DOWN) {
             startX=e.x
             down=e.y
-            control=motion.ready && down>=topBar+104*d
+            control=motion.ready && down>=topBar+104*d && down<topBar+(SLIDER-27)*d
             if (control) press(if (e.x<width*.35f) -1 else if (e.x>width*.65f) 1 else 0, true)
         }
         if (pressed > 0f || pressAnimator?.isRunning == true)
@@ -388,6 +408,60 @@ class Player(context:Context, resize:()->Unit) : View(context) {
         ink.style = Paint.Style.FILL
     }
 
+    /** A flowing wave for the played part, a straight line for the rest. */
+    private fun Canvas.slider(w: Float, depth: Float, now: Long) {
+        val reveal = ((depth - 205f) / 27f).coerceIn(0f, 1f)
+        if (reveal == 0f || duration <= 0) return
+        if (scrub >= 0 && !scrubbing && now - soughtAt > 1500L) scrub = -1f
+        val pos = if (scrub >= 0) (scrub*duration).toLong() else state?.let { LivePolicy.position(it.position,
+            it.lastPositionUpdateTime, now, if (it.playing) it.playbackSpeed else 0f, duration) } ?: 0L
+        val y = min(SLIDER, depth - 25f)
+        val alpha = (255*reveal).roundToInt()
+        ink.textAlign = Paint.Align.CENTER
+        ink.typeface = Typeface.DEFAULT
+        ink.textSize = 14f
+        ink.color = Color.WHITE
+        ink.alpha = alpha
+        drawText("${GymBook.clock((pos/1000).toInt())} / ${GymBook.clock((duration/1000).toInt())}", w/2, y-20f, ink)
+        val thumb = EDGE + (w - 2*EDGE)*(pos.toFloat()/duration).coerceIn(0f, 1f)
+        ink.style = Paint.Style.STROKE
+        ink.strokeCap = Paint.Cap.ROUND
+        ink.strokeWidth = 5f
+        ink.color = 0xffd0d0c6.toInt()
+        ink.alpha = alpha
+        if (thumb < w-EDGE) drawLine(thumb, y, w-EDGE, y, ink)
+        val phase = if (state.playing && ValueAnimator.areAnimatorsEnabled()) now % 2400L / 2400f * 2*PI.toFloat() else 0f
+        wave.rewind()
+        var x = EDGE
+        while (x <= thumb) {
+            val at = y + 5.5f*sin((x-EDGE)*2*PI.toFloat()/40f - phase)
+            if (x == EDGE) wave.moveTo(x, at) else wave.lineTo(x, at)
+            x += 2f
+        }
+        ink.color = blend(accent, Color.BLACK, .35f)
+        ink.alpha = alpha
+        drawPath(wave, ink)
+        ink.style = Paint.Style.FILL
+        ink.color = accent
+        ink.alpha = alpha
+        drawCircle(thumb, y, if (scrubbing) 14f else 11f, ink)
+    }
+
+    private fun scrubTo(x: Float) {
+        scrub = ((x/d - EDGE) / (width/d - 2*EDGE)).coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    private fun stopScrub(send: Boolean) {
+        scrubbing = false
+        if (send) {
+            soughtAt = SystemClock.elapsedRealtime()
+            session?.transportControls?.seekTo((scrub*duration).toLong())
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        } else scrub = -1f
+        invalidate()
+    }
+
     override fun onDetachedFromWindow() {
         removeCallbacks(redraw)
         super.onDetachedFromWindow()
@@ -405,7 +479,7 @@ class Player(context:Context, resize:()->Unit) : View(context) {
         val x = motion.x
         val y = motion.y.coerceAtMost(1f)
         val half = 72 + (mid - 72) * x
-        val bottom = cy + 20 + (h + 175 - cy - 20) * motion.y
+        val bottom = cy + 20 + (h + DEPTH - cy - 20) * motion.y
         val radius = 20 + 14 * x
         drawRoundRect(mid-half,cy-20,mid+half,bottom,radius,radius,ink)
         val now = SystemClock.elapsedRealtime()
@@ -449,34 +523,18 @@ class Player(context:Context, resize:()->Unit) : View(context) {
             ink.textSize=18f
             ink.color=Color.WHITE
             ink.alpha=(details*opacity).roundToInt()
-            drawText(first,textX+shift,37f,ink)
+            drawText(first,textX+shift,48f,ink)
             ink.typeface=Typeface.DEFAULT
             ink.textSize=14f
             ink.color=Color.LTGRAY
             ink.alpha=(details*opacity).roundToInt()
-            drawText(second,textX+shift,59f,ink)
+            drawText(second,textX+shift,70f,ink)
         }
         // Old names leave in 90 ms, new ones arrive from 60 ms, along the skip direction.
         val leave = (labels*240f/90f).coerceIn(0f,1f)
         val arrive = 1f - (1f - ((labels*240f-60f)/180f).coerceIn(0f,1f)).pow(3)
         if (leave < 1f) names(oldTitle,oldArtist,-16f*direction*leave,1f-leave)
         if (arrive > 0f) names(displayTitle,displayArtist,16f*direction*(1f-arrive),arrive)
-        val pos=state?.let { LivePolicy.position(it.position,it.lastPositionUpdateTime,
-            now,if(it.playing) it.playbackSpeed else 0f,duration) } ?: 0L
-        val progress=if(duration>0) pos.toFloat()/duration else 0f
-        save()
-        translate(textX+1,79f)
-        ink.style=Paint.Style.STROKE
-        ink.strokeWidth=3.4f
-        ink.color=Color.DKGRAY
-        ink.alpha=details
-        drawPath(wave,ink)
-        clipRect(-2f,-6f,(w-125)*progress,6f)
-        ink.color=accent
-        ink.alpha=details
-        drawPath(wave,ink)
-        ink.style=Paint.Style.FILL
-        restore()
         restore()
         // Reveal the entire control row inside the moving bottom edge.
         val reveal = ((bottom - h - 130f) / 45f).coerceIn(0f, 1f)
@@ -487,46 +545,63 @@ class Player(context:Context, resize:()->Unit) : View(context) {
             val centerY = min(y, bottom - h - 34f * scale + rise)
             translate(0f, centerY - y)
             scale(scale, scale, mid, y)
-            // Composite the overlapping petals as a single shape during the fade.
             val layer = if (reveal < 1f) saveLayerAlpha(0f, y-31f, w, y+31f,
                 (255f * reveal).roundToInt()) else null
             fun squeeze(button: Int) = if (pressedAt == button) 1f - .12f*pressed else 1f
+            fun triangle(x:Float,dir:Float) {
+                arrow.rewind()
+                arrow.moveTo(x-5*dir,y-8)
+                arrow.lineTo(x+7*dir,y)
+                arrow.lineTo(x-5*dir,y+8)
+                arrow.close()
+                ink.style=Paint.Style.STROKE
+                ink.strokeWidth=3.2f
+                drawPath(arrow,ink)
+                ink.style=Paint.Style.FILL
+            }
+            val pill = w*.29f - 40f
             ink.color=if(canToggle()) accent else Color.GRAY
             save()
             scale(squeeze(0),squeeze(0),mid,y)
-            save()
-            translate(mid,y)
-            drawPath(petals,ink)
-            restore()
-            fun triangle(x:Float,dir:Float) {
-                arrow.rewind()
-                arrow.moveTo(x-7*dir,y-10)
-                arrow.lineTo(x+9*dir,y)
-                arrow.lineTo(x-7*dir,y+10)
-                arrow.close()
-                drawPath(arrow,ink)
-            }
-            ink.color=Color.BLACK
+            drawRoundRect(mid-pill,y-28,mid+pill,y+28,28f,28f,ink)
+            ink.color=blend(accent,Color.BLACK,.8f)
             if(state.playing) {
-                drawRoundRect(mid-8,y-10,mid-2,y+10,2f,2f,ink)
-                drawRoundRect(mid+2,y-10,mid+8,y+10,2f,2f,ink)
+                drawRoundRect(mid-8,y-9,mid-3,y+9,2f,2f,ink)
+                drawRoundRect(mid+3,y-9,mid+8,y+9,2f,2f,ink)
             } else triangle(mid,1f)
             restore()
             for(i in -1..1 step 2) {
                 val dir=i.toFloat()
                 val x=mid+dir*w*.29f
-                ink.color=if(supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT))
-                    Color.WHITE else Color.DKGRAY
+                val works=supports(if(dir<0) PS.ACTION_SKIP_TO_PREVIOUS else PS.ACTION_SKIP_TO_NEXT)
+                ink.color=if(works) blend(accent,Color.BLACK,.25f) else Color.DKGRAY
                 save()
                 scale(squeeze(i),squeeze(i),x,y)
-                triangle(x,dir)
-                drawRect(x+dir*10-2,y-10,x+dir*10+2,y+10,ink)
+                save()
+                translate(x,y)
+                drawPath(scallop,ink)
+                restore()
+                ink.color=blend(accent,Color.BLACK,.8f)
+                triangle(x-dir*2,dir)
+                drawRect(x+dir*9-1.6f,y-9.6f,x+dir*9+1.6f,y+9.6f,ink)
                 restore()
             }
             if (layer != null) restoreToCount(layer)
         }
         restore()
+        save()
+        clipRect(mid-half,h,mid+half,bottom)
+        translate(0f,h)
+        slider(w,bottom-h,now)
+        restore()
         if (!animating && coverAnimator == null && state.playing && duration>0 && isAttachedToWindow)
-            postOnAnimationDelayed(redraw, 500L)
+            postOnAnimationDelayed(redraw, if (ValueAnimator.areAnimatorsEnabled()) 33L else 500L)
+    }
+
+    companion object {
+        /** Height of the open player below the camera row. */
+        const val DEPTH = 234f
+        private const val SLIDER = 207f
+        private const val EDGE = 26f
     }
 }

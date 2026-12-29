@@ -210,12 +210,15 @@ class CapsuleSmoke : Instrumentation() {
         error("$name expected expanded=$expanded kind=$kind, got $last")
     }
 
-    private fun playback(playing: Boolean) {
+    @Volatile private var sought = -1L
+
+    private fun playback(playing: Boolean, at: Long = 42000L) {
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-            .setState(state, 42000L, if (playing) 1f else 0f).build())
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SEEK_TO)
+            .setState(state, at, if (playing) 1f else 0f).build())
     }
 
     private fun tap(pause: Boolean = false) {
@@ -314,6 +317,10 @@ class CapsuleSmoke : Instrumentation() {
             override fun onPlay() = playback(true)
             override fun onSkipToNext() { skips.add(1) }
             override fun onSkipToPrevious() { skips.add(-1) }
+            override fun onSeekTo(pos: Long) {
+                sought = pos
+                playback(true, pos)
+            }
         }, Handler(Looper.getMainLooper()))
         session.setSessionActivity(android.app.PendingIntent.getActivity(targetContext, 7,
             android.content.Intent(targetContext, QuickActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE))
@@ -476,6 +483,18 @@ class CapsuleSmoke : Instrumentation() {
         skipped("Next button", 1)
         touchAt(.21f, row)
         skipped("Previous button", -1)
+        val line = IntArray(4)
+        runOnMainSync {
+            val p = checkNotNull(player())
+            p.getLocationOnScreen(line)
+            line[2] = p.width
+            line[3] = line[1] + ((row + 72f) * p.resources.displayMetrics.density).toInt()
+        }
+        shell("input swipe ${line[0] + line[2] * 3 / 10} ${line[3]} ${line[0] + line[2] / 2} ${line[3]} 400")
+        await("seek") { sought >= 0 }
+        check(sought in 84_000L..96_000L) { "Sought to $sought" }
+        check(skips.isEmpty()) { "The slider changed the track" }
+        expect("12-seek", true)
         // A double tap must never pause the music.
         tap()
         tap()

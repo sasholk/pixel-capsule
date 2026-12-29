@@ -232,6 +232,18 @@ class GymTest {
         assertEquals(true, days[22])
     }
 
+    @Test fun finishedWorkoutHasAResult() {
+        fun done(e: Exercise, weight: Double, date: String, place: Int) =
+            e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))
+        val empty = GymBook.read("# День\nА\n40х10\nБ\n20х10\nВ")
+        assertNull(Progress.card(empty, "2026-12-20"))
+        val book = empty.change(0, 0) { done(done(it, 40.0, "2026-12-18", 1), 45.0, "2026-12-20", 1) }
+            .change(0, 1) { done(it, 20.0, "2026-12-20", 2) }.change(0, 2) { done(it, 5.0, "2026-12-20", 3) }
+        val card = Progress.card(book, "2026-12-20")!!
+        assertEquals("1 вправа краще, ніж минулого разу", card.value)
+        assertEquals(listOf(Triple("А", "рекорд", true), Triple("Б", "так само", false), Triple("В", "вперше", false)), card.result!!.lines)
+    }
+
     @Test fun deletingTheOnlyExerciseKeepsOtherDaysOpen() {
         Workout.save(context, GymBook.read("# А\nПерша\n30х12\n# Б\nДруга\n20х12"))
         Workout.start(context, 0)

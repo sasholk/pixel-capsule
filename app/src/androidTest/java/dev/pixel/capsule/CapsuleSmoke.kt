@@ -752,6 +752,23 @@ class CapsuleSmoke : Instrumentation() {
             screen("31-gym-delete", "Скасувати")
             press("Видалити")
             await("gym visit deleted") { Workout.book(ctx).visits().isEmpty() && Workout.book(ctx).exercises.size == 3 }
+            runOnMainSync {
+                Workout.save(ctx, GymBook.read("# День\nСтанок А\n40х12"))
+                Workout.start(ctx, 0)
+            }
+            shell("input keyevent HOME")
+            expect("31-gym-last", false, "gym")
+            tapClock(toggle = false)
+            expect("31-gym-last-open", true, "gym")
+            press(.5f, 264f)
+            await("last set saved") { sets().last().weight == 45.0 }
+            SystemClock.sleep(800)
+            // The second tap of a double tap must not skip the result.
+            runOnMainSync { checkNotNull(activityPanel()).run { action("following"); action("progress") } }
+            expect("31-gym-result", true, "result")
+            check(!Workout.active(ctx)) { "The workout goes on" }
+            touchPad("progress")
+            screen("31-gym-result-progress", "1 вправа краще")
             open(GymTextActivity::class.java)
             screen("32-gym-text", "Усі записи")
             shell("input keyevent HOME")

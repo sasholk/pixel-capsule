@@ -12,17 +12,21 @@ class Alarm : BroadcastReceiver() {
         if (!context.prefs.getBoolean("signal", false) ||
             Clocks.items(context).none { it.kind == "timer" && it.finished }) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Сигнал таймера",
+        // The sound of an existing channel cannot be changed, so silence needs its own one.
+        val quiet = context.prefs.getBoolean("signalQuiet", false)
+        val channel = if (quiet) QUIET else CHANNEL
+        manager.createNotificationChannel(NotificationChannel(channel, if (quiet) "Вібрація таймера" else "Сигнал таймера",
             NotificationManager.IMPORTANCE_HIGH).apply {
-            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            setSound(if (quiet) null else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
             enableVibration(true)
+            if (quiet) vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 400)
         })
         val rest = Workout.resting(context)
         val open = PendingIntent.getActivity(context, if (rest) 1 else 0,
             Intent(context, if (rest) GymActivity::class.java else MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(ID, Notification.Builder(context, CHANNEL)
+        manager.notify(ID, Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(if (rest) "Відпочинок закінчився" else "Час вийшов")
             .setContentText(if (rest) Workout.upcoming(context) else null).setCategory(Notification.CATEGORY_ALARM)
@@ -31,6 +35,7 @@ class Alarm : BroadcastReceiver() {
 
     companion object {
         private const val CHANNEL = "timer"
+        private const val QUIET = "timer-quiet"
         private const val ID = 1
 
         fun sync(context: Context) {

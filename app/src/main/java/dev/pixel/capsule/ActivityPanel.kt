@@ -65,6 +65,17 @@ class ActivityPanel(
         collapse()
         context.startActivity(Intent(context, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+    private var repeated = false
+    /** A held plus or minus keeps counting. */
+    private val repeat = object : Runnable {
+        override fun run() {
+            val command = pressed?.takeIf { tracking && it in STEPS } ?: return
+            repeated = true
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            action(command)
+            postDelayed(this, 120L)
+        }
+    }
     private var multiple = false
     private val hits = mutableListOf<Pair<RectF, String>>()
     /** Height of the open card below the camera row. It never changes while the card is partly open. */
@@ -97,7 +108,8 @@ class ActivityPanel(
         if (before == null || before.item.kind != item.kind) {
             face = Face(item, hide)
             if (before != null) {
-                motion.expand(false)
+                // The result takes the place of the workout card without closing it.
+                if (item.result == null || before.item.gym == null) motion.expand(false)
                 change(before)
             }
         } else {
@@ -147,6 +159,7 @@ class ActivityPanel(
         contentDescription = null
         tracking = false
         removeCallbacks(hold)
+        removeCallbacks(repeat)
         invalidate()
     }
 
@@ -168,11 +181,14 @@ class ActivityPanel(
     private val LiveItem.clock get() = kind == "timer" || kind == "watch"
     private val LiveItem.twoButtons get() = if (clock) !finished else action != null
 
-    private fun height(item: LiveItem) = if (item.gym != null) GYM else CARD
+    /** Cards that draw their own buttons. */
+    private val LiveItem.own get() = gym != null || pad != null || result != null
+
+    private fun height(item: LiveItem) = if (item.gym != null || item.result != null) GYM else CARD
 
     private fun buttonAt(x: Float, y: Float, item: LiveItem): String? {
         val w = width / dp
-        if (item.gym != null || item.pad != null) return if (!motion.ready) null else
+        if (item.own) return if (!motion.ready) null else
             hits.firstOrNull { it.first.contains(x/dp, (y-topBar)/dp) }?.second
         if (!motion.ready || (y-topBar)/dp !in 107f..155f || x/dp !in 16f..w-16f) return null
         return when {
@@ -197,6 +213,7 @@ class ActivityPanel(
         val armed = pressed
         if (event.actionMasked != MotionEvent.ACTION_MOVE) {
             removeCallbacks(hold)
+            removeCallbacks(repeat)
             pressed = if (event.actionMasked == MotionEvent.ACTION_DOWN) buttonAt(event.x, event.y, item) else null
             invalidate()
         }
@@ -209,11 +226,16 @@ class ActivityPanel(
                 tracking = true
                 startX = event.x
                 startY = event.y
-                if (pressed == null || item.gym == null && item.pad == null)
-                    postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                repeated = false
+                val delay = ViewConfiguration.getLongPressTimeout().toLong()
+                if (pressed == null || !item.own) postDelayed(hold, delay)
+                else if (pressed in STEPS) postDelayed(repeat, delay)
             }
             MotionEvent.ACTION_MOVE ->
-                if (max(abs(event.x-startX), abs(event.y-startY)) > slop) removeCallbacks(hold)
+                if (max(abs(event.x-startX), abs(event.y-startY)) > slop) {
+                    removeCallbacks(hold)
+                    removeCallbacks(repeat)
+                }
             MotionEvent.ACTION_POINTER_DOWN -> tracking = false
             MotionEvent.ACTION_CANCEL -> {
                 // The system claims fast swipes from the top edge before they end.
@@ -224,6 +246,7 @@ class ActivityPanel(
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
                 tracking = false
+                if (repeated) return true
                 val dx = abs(event.x-startX)
                 val dy = abs(event.y-startY)
                 when {
@@ -286,7 +309,7 @@ class ActivityPanel(
                 drawRoundRect(-7f,-5f,7f,4f,3f,3f,ink)
                 drawLine(0f,4f,0f,10f,ink)
             }
-            "gym" -> {
+            "gym", "result" -> {
                 drawLine(-4f,0f,4f,0f,ink)
                 ink.strokeWidth = 3f
                 for (side in -1..1 step 2) {
@@ -478,8 +501,26 @@ class ActivityPanel(
         }
     }
 
+    private fun Canvas.result(item: LiveItem, result: GymResult, w: Float) {
+        hits.clear()
+        label(fit(item.title,16f,w-48),24f,24f,16f,w-48,olive)
+        label(item.value,24f,58f,24f,w-48,Color.WHITE)
+        val lines = result.lines.let { if (it.size > 5) it.take(4) + Triple("і ще ${it.size-4}","",false) else it }
+        lines.forEachIndexed { i, (name, note, good) ->
+            val y = 92f+i*30
+            ink.typeface = Typeface.DEFAULT_BOLD
+            ink.textSize = 15f
+            val right = ink.measureText(note)
+            label(fit(name,16f,w-64-right),24f,y,16f,w-64-right,if (note.isEmpty()) muted else Color.WHITE)
+            label(note,w-24-right,y,15f,right+1,if (good) olive else muted)
+        }
+        tile(16f,238f,w*.4f,290f,"Закрити","dismiss")
+        tile(w*.4f+8,238f,w-16,290f,"Прогрес","progress",true,17f)
+    }
+
     private fun Canvas.details(face: Face, w: Float) {
         val item = face.item
+        item.result?.let { return result(item,it,w) }
         item.pad?.let { return pad(it,w) }
         item.gym?.let { return gym(it,w) }
         if (item.kind == "message") return message(face, w)
@@ -512,7 +553,7 @@ class ActivityPanel(
         val x = motion.x
         val y = motion.y.coerceAtMost(1f)
         val message = item.kind == "message"
-        val own = item.gym != null || item.pad != null
+        val own = item.own
         val compact = if (face.hidden) 0f else PanelMotion.compactAlpha(x)
         val details = PanelMotion.detailsAlpha(y)
         fade(details,w,h+depth) {
@@ -566,6 +607,7 @@ class ActivityPanel(
     private class Key(val command: String, val icon: LiveItem, val name: String, val lit: Boolean = false)
 
     private companion object {
+        val STEPS = setOf("w-", "w+", "r-", "r+")
         val GYM_ICON = LiveItem("gym", "", "")
         val TORCH_ICON = LiveItem("torch", "", "")
         val NOTE_ICON = LiveItem("note", "", "")

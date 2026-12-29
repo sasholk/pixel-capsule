@@ -34,6 +34,7 @@ abstract class OliveActivity : Activity() {
     protected val ground = 0xff13150f.toInt()
     protected val ink = 0xff1b2210.toInt()
     private var signal: Switch? = null
+    private var quiet: Switch? = null
     protected fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 
     protected fun shape(color: Int, radius: Int) = GradientDrawable().apply {
@@ -137,8 +138,10 @@ abstract class OliveActivity : Activity() {
     protected fun LinearLayout.signal(label: String) {
         signal = toggle(label, "signal", false) { on ->
             if (on && !notifies()) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
+            quiet?.visibility = if (on) View.VISIBLE else View.GONE
             Alarm.sync(this@OliveActivity)
         }
+        quiet = toggle("Лише вібрація, без звуку", "signalQuiet", false)
     }
 
     private fun notifies() = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -146,6 +149,8 @@ abstract class OliveActivity : Activity() {
     override fun onResume() {
         super.onResume()
         signal?.isChecked = prefs.getBoolean("signal", false) && notifies()
+        quiet?.isChecked = prefs.getBoolean("signalQuiet", false)
+        quiet?.visibility = if (signal?.isChecked == true) View.VISIBLE else View.GONE
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
@@ -333,7 +338,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.18", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.19", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

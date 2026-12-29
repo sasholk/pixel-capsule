@@ -88,6 +88,19 @@ class SourcesTest {
         check(switch.state?.on == true)
     }
 
+    @Test fun quietSignalOnlyVibrates() {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        fun signal(quiet: Boolean): android.app.NotificationChannel {
+            context.prefs.edit().putBoolean("signal", true).putBoolean("signalQuiet", quiet).commit()
+            Clocks.startTimer(context, 1)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
+            Alarm().onReceive(context, android.content.Intent())
+            return manager.getNotificationChannel(manager.activeNotifications.single().notification.channelId)
+        }
+        signal(false).let { check(it.sound != null && it.shouldVibrate()) }
+        signal(true).let { check(it.sound == null && it.shouldVibrate()) }
+    }
+
     private val day = """[{"id":1,"from":"2026-12-28T22:00:00.000000Z","to":"2026-12-29T21:59:00.000000Z","series":[
         {"time_series_id":34,"outage_queue_id":7,"type":"OFF"},
         {"time_series_id":33,"outage_queue_id":7,"type":"OFF"},

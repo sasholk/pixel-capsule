@@ -51,6 +51,37 @@ object Progress {
     /** How much harder the last session is than the oldest comparable one of [shown], null when there is nothing to compare. */
     fun change(e: Exercise, shown: List<GymSession>): Double? = start(shown)?.let { gain(e, e.best(shown.last()), e.best(it)) }
 
+    fun results(visit: GymVisit) = visit.done.map { (e, s) -> e to outcome(e, s) }
+
+    fun headline(outcomes: List<Outcome>): String {
+        val better = outcomes.count { it == Outcome.BETTER }
+        return when {
+            outcomes.none { it == Outcome.BETTER || it == Outcome.SAME || it == Outcome.LOWER } -> "Є з чого почати порівняння"
+            better > 0 -> "$better ${GymText.count(better, "вправа", "вправи", "вправ")} краще, ніж минулого разу"
+            Outcome.LOWER !in outcomes -> "Так само, як минулого разу"
+            else -> "Цього разу без приросту"
+        }
+    }
+
+    /** The card shown right after the workout of [date], null when nothing was recorded. */
+    fun card(book: GymBook, date: String): LiveItem? {
+        val visit = book.visits().firstOrNull { it.date == date } ?: return null
+        val results = results(visit)
+        val records = records(book).filter { it.date == date }.map { it.exercise }
+        val better = results.count { it.second == Outcome.BETTER }
+        return LiveItem("result", visit.days.joinToString(" + "), headline(results.map { it.second }),
+            short = if (better > 0) "+$better" else "Готово", result = GymResult(results.map { (e, outcome) ->
+                val record = records.any { it === e }
+                Triple(e.name, if (record) "рекорд" else when (outcome) {
+                    Outcome.BETTER -> "краще"
+                    Outcome.SAME -> "так само"
+                    Outcome.LOWER -> "нижче"
+                    Outcome.OTHER_ORDER -> "інший порядок"
+                    Outcome.FIRST -> "вперше"
+                }, record || outcome == Outcome.BETTER)
+            }))
+    }
+
     data class Record(val exercise: Exercise, val set: GymSet, val date: String)
 
     /** A record is the hardest weight so far, or more repetitions with it. Two earlier sessions make it meaningful. */
@@ -289,7 +320,7 @@ abstract class GymScreen : OliveActivity() {
     }
 
     private fun LinearLayout.summary(visit: GymVisit) {
-        val results = visit.done.map { (e, s) -> e.name to Progress.outcome(e, s) }
+        val results = Progress.results(visit).map { (e, outcome) -> e.name to outcome }
         fun names(which: Outcome) = results.filter { it.second == which }.map { it.first }
         val better = names(Outcome.BETTER).size
         val compared = better + names(Outcome.SAME).size + names(Outcome.LOWER).size
@@ -299,12 +330,7 @@ abstract class GymScreen : OliveActivity() {
             row().apply {
                 column {
                     line("${visit.days.joinToString(" + ")}, ${date(visit.date, "d MMMM")}", 16f, ink)
-                    line(when {
-                        compared == 0 -> "Є з чого почати порівняння"
-                        better > 0 -> "$better ${GymText.count(better, "вправа", "вправи", "вправ")} краще, ніж минулого разу"
-                        names(Outcome.LOWER).isEmpty() -> "Так само, як минулого разу"
-                        else -> "Цього разу без приросту"
-                    }, 26f, ink)
+                    line(Progress.headline(results.map { it.second }), 26f, ink)
                 }.layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
                 if (compared > 0) addView(BadgeView(context, "$better/$compared"), LinearLayout.LayoutParams(dp(96), dp(96)).apply { marginStart = dp(12) })
             }

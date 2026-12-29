@@ -104,6 +104,41 @@ class PlayerRenderTest {
         image.recycle()
     }
 
+    @Test fun heldStepCountsUntilReleased() {
+        val done = mutableListOf<String>()
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val panel = ActivityPanel(activity, {}, {}, { done.add(it) })
+        activity.setContentView(panel) // A detached view never runs its delayed actions.
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        fun wait(ms: Long) = main.idleFor(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+        fun touch(action: Int, x: Float, y: Float) {
+            val e = android.view.MotionEvent.obtain(0, 0, action, x, y, 0)
+            try { panel.onTouchEvent(e) } finally { e.recycle() }
+        }
+        val sets = List(2) { GymSet(40.0, 12) }
+        panel.topBar = 96
+        panel.layout(0, 0, 776, 708)
+        panel.bind(LiveItem("gym", "Станок", "40×12", gym = GymCard("Станок", sets, 0, 0, Load.KG, sets[0], null, null,
+            90, null, false, false, false, true, false, false)), 1)
+        touch(android.view.MotionEvent.ACTION_DOWN, 388f, 40f)
+        touch(android.view.MotionEvent.ACTION_UP, 388f, 40f)
+        wait(1000)
+        panel.draw(Canvas(Bitmap.createBitmap(776, 708, Bitmap.Config.ARGB_8888)))
+        val (x, y) = 290f to 96 + 2*195f
+        touch(android.view.MotionEvent.ACTION_DOWN, x, y)
+        touch(android.view.MotionEvent.ACTION_UP, x, y)
+        check(done == listOf("w+")) { done }
+        touch(android.view.MotionEvent.ACTION_DOWN, x, y)
+        wait(android.view.ViewConfiguration.getLongPressTimeout() + 300L)
+        val held = done.size
+        check(held in 3..5 && done.all { it == "w+" }) { done }
+        touch(android.view.MotionEvent.ACTION_UP, x, y)
+        wait(1000)
+        check(done.size == held && panel.open) { "Counting went on after the release" }
+        panel.clear()
+    }
+
     @Test fun gestureAndTeardownSmoke() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "GestureFixture")

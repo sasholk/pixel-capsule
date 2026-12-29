@@ -327,6 +327,7 @@ class GymActivity : GymScreen() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("tab")) open(intent.getIntExtra("tab", 0))
         if (!intent.getBooleanExtra("next", false)) return
         viewed = Workout.next(this)
         menu = null
@@ -382,7 +383,7 @@ class GymActivity : GymScreen() {
             card {
                 line("Відпочинок", 20f, mainText)
                 signal("Сигнал, коли час починати")
-                line("Звучить і на заблокованому екрані та показує наступний підхід. Це той самий сигнал, що й у таймера.")
+                line("Працює і на заблокованому екрані та показує наступний підхід. Вибір спільний із таймером.")
             }
             copies = card {}
             button("Усі записи текстом") { startActivity(Intent(this@GymActivity, GymTextActivity::class.java)) }
@@ -434,7 +435,7 @@ class GymActivity : GymScreen() {
                 insets
             }
         })
-        open(savedInstanceState?.getInt("tab") ?: 0)
+        open(savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0))
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -537,7 +538,11 @@ class GymActivity : GymScreen() {
             head.card { steps() }
         } else {
             head.choice(book.days.mapIndexed { i, it -> it.name to i }, day) { show(it) }
-            if (active) head.button("Завершити тренування") { Workout.finish(this) }
+            if (active) head.button("Завершити тренування") {
+                val recorded = Workout.result(this) != null
+                Workout.finish(this)
+                if (recorded) open(1)
+            }
             if (active && !prefs.getBoolean("enabled", false)) head.line("Капсулу вимкнено. Увімкни її на екрані «Моя капсула».")
         }
         if (rows.map { it.name } != exercises.map { it.name } || rows.isEmpty()) {
@@ -590,13 +595,13 @@ object GymText {
     const val NO_VISITS = "Тут будуть тренування з датою. Перше з’явиться, коли завершиш тренування, записане в капсулі. Старі нотатки не мають дат, вони є в «Усі вправи»."
     val STEPS = listOf(
         "Вибери день кнопкою або свайпом убік і натисни «Почати тренування». План на сьогодні вже складено з минулих записів.",
-        "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш, а після підходу натисни «Готово».",
+        "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш (утримуй, щоб швидше), а після підходу натисни «Готово».",
         "Відпочинок почнеться сам. Щоб виправити зроблений підхід, торкнися його в капсулі, зміни й натисни «Зберегти».",
         "Після останнього підходу вибери «Важче» або «Так само» на наступний раз і натисни «Наступна вправа».",
         "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший.",
         "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
-        "Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування."
+        "Після «Завершити» побачиш підсумок. Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування."
     )
 
     fun min(reps: Int, common: Boolean) = (if (common) "Загальне правило" else "Лише для цієї вправи") +
@@ -636,6 +641,16 @@ class GymTextActivity : OliveActivity() {
     private var warned: String? = null
     private var loaded = ""
 
+    companion object {
+        var editing = false
+            private set
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        editing = false
+    }
+
     private fun shown(text: String) = if (GymBook.read(text).days.isEmpty()) "" else text
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -654,6 +669,7 @@ class GymTextActivity : OliveActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        editing = true
         loaded = savedInstanceState?.getString("loaded") ?: Workout.book(this).write()
         page {
             line("Усі записи", 32f, mainText)

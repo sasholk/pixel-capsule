@@ -107,6 +107,9 @@ object Workout {
     /** Records without the workout that is still going on, so half of it is not judged. */
     fun finished(context: Context) = date(context)?.let { book(context).removeVisit(it) } ?: book(context)
 
+    /** The outcome of the running workout, asked for just before it is finished. */
+    fun result(context: Context) = date(context)?.let { Progress.card(book(context), it) }
+
     fun today(context: Context, exercise: Exercise) = date(context)?.let { exercise.on(it) }
 
     /** Before any set the first exercise is the open one, and before the workout it is the top of the list. */

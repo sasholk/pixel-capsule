@@ -36,11 +36,6 @@ class Torch(context: Context, private val changed: () -> Unit) {
 }
 
 class QuickActivity : OliveActivity() {
-    private var light: Button? = null
-    private val torch: Torch by lazy {
-        Torch(this) { light?.text = if (torch.lit) "Вимкнути ліхтарик" else "Ліхтарик" }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         show {
@@ -51,11 +46,6 @@ class QuickActivity : OliveActivity() {
                     finish()
                 }
             }
-            button("Тренування") {
-                startActivity(Intent(this@QuickActivity, GymActivity::class.java))
-                finish()
-            }
-            if (torch.available) light = button("Ліхтарик") { torch.toggle() }
             Shelly.plugs(prefs.getString("plugs", null)).forEach { plug(it) }
             if (Grid.configured(this@QuickActivity)) {
                 line("Світло", 18f, mainText)
@@ -67,7 +57,6 @@ class QuickActivity : OliveActivity() {
                 finish()
             }
         }
-        torch.start()
     }
 
     private fun LinearLayout.plug(plug: Plug) {
@@ -87,10 +76,5 @@ class QuickActivity : OliveActivity() {
     override fun onStop() {
         super.onStop()
         finish()
-    }
-
-    override fun onDestroy() {
-        torch.stop()
-        super.onDestroy()
     }
 }

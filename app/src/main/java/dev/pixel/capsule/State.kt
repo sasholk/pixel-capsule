@@ -150,8 +150,11 @@ data class LiveItem(
     val kind: String, val title: String, val value: String,
     val running: Boolean = false, val finished: Boolean = false,
     val short: String = value, val action: String? = null, val gym: GymCard? = null,
-    val pad: Pad? = null
+    val pad: Pad? = null, val result: GymResult? = null
 )
+
+/** What a finished workout changed. A line is an exercise, its outcome and whether it is progress. */
+data class GymResult(val lines: List<Triple<String, String, Boolean>>)
 
 /** Buttons of the idle card. A null torch or plug means that there is none. */
 data class Pad(val day: String = "", val torch: Boolean? = null, val music: Boolean = false,

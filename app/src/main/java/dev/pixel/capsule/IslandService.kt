@@ -47,6 +47,7 @@ class IslandService : AccessibilityService() {
     private var attached = false
     private var exiting = false
     private var claimedAt = 0L
+    private var resultAt = 0L
     private var pad = Pad()
     private val torch by lazy { Torch(this) { if (bound) render() } }
     private var plug: PlugSwitch? = null
@@ -71,7 +72,7 @@ class IslandService : AccessibilityService() {
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest",
+            "signal", "signalQuiet", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest",
             "copyUri", "copyAt", "copyHash", "copyFailed" -> {}
             else -> sync()
         }
@@ -213,16 +214,31 @@ class IslandService : AccessibilityService() {
                 "open" -> openPad()
                 "torch" -> torch.toggle()
                 "plug" -> plug?.press()
-                "workout" -> leavePad(Intent(this, GymActivity::class.java).putExtra("next", true).putExtra("capsule", true)
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                "music" -> packageManager.getLaunchIntentForPackage(LivePolicy.YTM)?.let(::leavePad)
-                else -> leavePad(Intent(this, QuickActivity::class.java))
+                "workout" -> leave(workouts().putExtra("next", true))
+                "music" -> packageManager.getLaunchIntentForPackage(LivePolicy.YTM)?.let(::leave)
+                else -> leave(Intent(this, QuickActivity::class.java))
             }
         } else if (selected == "gym") {
             if (command == "list") {
                 panel.collapse()
                 startActivity(Intent(this, GymActivity::class.java).putExtra("capsule", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } else Workout.tap(this, command)
+            } else {
+                // Finishing redraws at once, so its result has to be there before.
+                val result = if (command == "following" && Workout.card(this)?.finish == true) Workout.result(this) else null
+                if (result != null) {
+                    events["result"] = result to (SystemClock.elapsedRealtime() + 4500L)
+                    resultAt = SystemClock.elapsedRealtime()
+                    prioritizeFlash = true
+                }
+                Workout.tap(this, command)
+                if (result != null && Workout.active(this)) events.remove("result")
+            }
+        } else if (selected == "result" && SystemClock.elapsedRealtime() - resultAt < 700L) {
+            // Its buttons appear right under the finger that has just finished the workout.
+        } else if (command == "progress") {
+            events.remove(selected)
+            leave(workouts().putExtra("tab", 1))
+            render()
         } else if (command == "act") {
             ReplyActivity.pending = message ?: return
             startActivity(Intent(this, ReplyActivity::class.java)
@@ -245,7 +261,11 @@ class IslandService : AccessibilityService() {
         render()
     }
 
-    private fun leavePad(intent: Intent) {
+    /** Pages above the list are closed, except notes that may hold unsaved text. */
+    private fun workouts() = Intent(this, GymActivity::class.java).putExtra("capsule", true)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or if (GymTextActivity.editing) 0 else Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+    private fun leave(intent: Intent) {
         pinned = null
         panel.collapse()
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -182,6 +182,10 @@ class IslandService : AccessibilityService() {
 
     private fun act(command: String) {
         if (command == "shade") performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        // The system is already dragging its shade. Help only if that fling falls short.
+        else if (command == "claimed") handler.postDelayed({
+            if (allowed()) performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        }, 500L)
         else if (selected == "quick") {
             pinned = null
             if (command == "act") Clocks.startTimer(this, 90) else {

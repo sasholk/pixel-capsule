@@ -176,7 +176,13 @@ class ActivityPanel(
             }
             MotionEvent.ACTION_MOVE ->
                 if (max(abs(event.x-startX), abs(event.y-startY)) > slop) removeCallbacks(hold)
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
+            MotionEvent.ACTION_POINTER_DOWN -> tracking = false
+            MotionEvent.ACTION_CANCEL -> {
+                // The system claims fast swipes from the top edge before they end.
+                val down = tracking && hidden && !open && event.y-startY > max(slop.toFloat(), abs(event.x-startX))
+                tracking = false
+                if (down) action("claimed")
+            }
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
                 tracking = false

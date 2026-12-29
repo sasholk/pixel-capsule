@@ -411,9 +411,12 @@ class CapsuleSmoke : Instrumentation() {
         touchAt(.5f, 20f)
         expect("12-idle-closed", false, "quick")
         val x = targetContext.resources.displayMetrics.widthPixels / 2
-        shell("input swipe $x 20 $x 900 200")
-        expect("12-idle-shade", null, shade = true)
-        shell("cmd statusbar collapse")
+        for ((i, ms) in listOf(60, 100, 60).withIndex()) {
+            shell("input swipe $x 60 $x 900 $ms")
+            expect("12-idle-shade-$i", null, shade = true)
+            shell("cmd statusbar collapse")
+            expect("12-idle-restored-$i", false, "quick")
+        }
         session.isActive = true
         expect("12-music", false)
         swipe(true)

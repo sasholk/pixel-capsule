@@ -112,6 +112,14 @@ class CapsuleSmoke : Instrumentation() {
             runOnMainSync { done = checkNotNull(player()).run { !animating && height == topBar } }
             done
         }
+        // A slow emulator needs up to 170 ms per frame, so wait for the collapsed frame itself.
+        val drawn = java.util.concurrent.CountDownLatch(1)
+        runOnMainSync {
+            val view = checkNotNull(player())
+            view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            view.invalidate()
+        }
+        check(drawn.await(2, java.util.concurrent.TimeUnit.SECONDS)) { "No collapsed frame" }
         SystemClock.sleep(50)
         repeat(4) { check(capture("steady-$it", expanded = false)) { "Capsule drifted from the camera, frame $it" } }
     }

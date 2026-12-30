@@ -9,9 +9,11 @@ android {
         minSdk 35
         targetSdk 35
         testInstrumentationRunner 'dev.pixel.capsule.CapsuleSmoke'
-        versionCode 31
-        versionName "0.28"
+        versionCode 32
+        versionName "0.29"
     }
+    // The same key as debug, so it updates an installed copy, but the phone may compile it ahead of time.
+    buildTypes { release { signingConfig signingConfigs.debug } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

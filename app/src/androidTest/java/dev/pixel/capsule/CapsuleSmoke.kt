@@ -369,8 +369,8 @@ class CapsuleSmoke : Instrumentation() {
         events.add("Warm opening at 5x duration: ${draws.size} intermediate draws")
         session.setPlaybackState(PlaybackState.Builder()
             .setState(PlaybackState.STATE_BUFFERING, 0L, 0f).build())
-        SystemClock.sleep(350)
-        runOnMainSync { check(player()?.open == true) { "Brief buffering dismissed the panel" } }
+        SystemClock.sleep(2200)
+        runOnMainSync { check(player()?.open == true) { "Buffering dismissed the panel" } }
         track("Наступний трек", 0xff2761da.toInt())
         playback(true)
         expect("album-changed", true)

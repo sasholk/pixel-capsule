@@ -486,6 +486,27 @@ class GymTest {
         assertEquals(1, count())
     }
 
+    @Test fun recordsArePutAsideBeforeANewVersionReadsThem() {
+        val raw = "# День\nА | щось нове\n40х10 // 45х10"
+        java.io.File(context.filesDir, "gym.txt").writeText(raw)
+        for (old in 1..3) java.io.File(context.filesDir, "gym-$old.txt").writeText("$old")
+        context.prefs.edit().remove("gymVersion").commit()
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        context.shadowVersion(9)
+        Workout.forget()
+        Workout.save(context, Workout.book(context).copy(min = 10))
+        assertEquals(listOf("gym-9.txt", "gym-3.txt", "gym-2.txt"), Workout.kept(context).map { it.name })
+        assertEquals("Exactly as it was, unknown words too", raw, Workout.kept(context)[0].readText())
+        Workout.forget()
+        Workout.book(context)
+        assertEquals("Only once for a version", raw, Workout.kept(context)[0].readText())
+        context.prefs.edit().remove("gymVersion").commit()
+        Workout.forget()
+        Workout.book(context)
+        assertEquals("A good copy is never replaced", raw, Workout.kept(context)[0].readText())
+        context.shadowVersion(version)
+    }
+
     @Test fun expiredWorkoutEndsItsLightDay() {
         Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10"))
         Workout.setLight(context, true)
@@ -603,3 +624,6 @@ class GymTest {
         panel.clear()
     }
 }
+
+private fun android.content.Context.shadowVersion(version: Long) =
+    org.robolectric.Shadows.shadowOf(packageManager).getInternalMutablePackageInfo(packageName).setLongVersionCode(version)

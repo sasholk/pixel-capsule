@@ -24,9 +24,32 @@ object Workout {
 
     fun book(context: Context): GymBook = cached ?: run {
         val source = file(context)
+        keep(context, source)
         val book = if (source.baseFile.exists()) GymBook.read(source.readFully().decodeToString()) else GymBook()
         book.also { cached = it }
     }
+
+    /** Before a new version reads the records for the first time, the file is put aside untouched. */
+    private fun keep(context: Context, source: AtomicFile) {
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        if (context.prefs.getLong("gymVersion", 0L) == version) return
+        try {
+            val copy = File(context.filesDir, "gym-$version.txt")
+            if (source.baseFile.exists() && !copy.exists()) {
+                // A full disk may cut the file, so only a whole one gets the name.
+                val part = File(context.filesDir, "gym.part")
+                part.writeBytes(source.readFully())
+                if (!part.renameTo(copy)) throw java.io.IOException("Not renamed")
+                kept(context).drop(3).forEach { it.delete() }
+            }
+            context.prefs.edit().putLong("gymVersion", version).apply()
+        } catch (_: java.io.IOException) { } // Tried again at the next start.
+    }
+
+    /** The newest is first. */
+    fun kept(context: Context): List<File> = context.filesDir.listFiles().orEmpty()
+        .mapNotNull { f -> Regex("gym-(\\d+)\\.txt").matchEntire(f.name)?.let { it.groupValues[1].toLong() to f } }
+        .sortedByDescending { it.first }.map { it.second }
 
     /** False when the file could not be written. */
     fun save(context: Context, book: GymBook): Boolean {

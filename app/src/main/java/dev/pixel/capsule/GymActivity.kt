@@ -42,6 +42,8 @@ class GymActivity : GymScreen() {
     private val icons = listOf(R.drawable.today, R.drawable.progress, R.drawable.tune)
     private var tab = 0
     private var reveal = false
+    /** Before the screen is shown its drawing would only be repeated. */
+    private var shown = false
     private val ticking = Runnable { tick() }
     private var counting = false
     private val alert = 0xffffb4a2.toInt()
@@ -52,7 +54,7 @@ class GymActivity : GymScreen() {
     private val redraw = Runnable { draw() }
     // One command may save several times.
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "gym" || key?.startsWith("copy") == true) window.decorView.apply { removeCallbacks(redraw); post(redraw) }
+        if (key == "gym" || key == "copyUri" || key == "copyAt" || key == "copyFailed") window.decorView.apply { removeCallbacks(redraw); post(redraw) }
     }
 
     private val day get() = (viewed ?: Workout.day(this)).coerceIn(0, Workout.book(this).days.lastIndex.coerceAtLeast(0))
@@ -380,7 +382,6 @@ class GymActivity : GymScreen() {
         menu = null
         rows = emptyList()
         open(intent.getIntExtra("tab", 0))
-        draw()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -527,7 +528,7 @@ class GymActivity : GymScreen() {
         }
         if (!moved) return
         reveal = tab == 1
-        draw()
+        if (shown) draw()
         tabs[tab].apply { alpha = 0f; animate().alpha(1f).setDuration(160).start() }
     }
 
@@ -591,6 +592,7 @@ class GymActivity : GymScreen() {
 
     private fun draw() {
         if (drag != null) return
+        window.decorView.removeCallbacks(redraw)
         val book = Workout.book(this)
         val active = Workout.active(this)
         val exercises = book.days.getOrNull(day)?.exercises.orEmpty()
@@ -633,24 +635,27 @@ class GymActivity : GymScreen() {
         }
         rows.forEachIndexed { i, row -> row.update(exercises[i]) }
         if (Backup.failed(this)) head.line(GymText.COPY_FAILED + " Це у вкладці «Налаштування».", 15f, alert)
-        copies.removeAllViews()
-        copies.copies()
         if (tab == 1) {
             stats.removeAllViews()
             stats.progress(Workout.finished(this), reveal)
             reveal = false
         }
         tick()
-        limit.visibility = if (book.days.isEmpty()) View.GONE else View.VISIBLE
-        limit.removeAllViews()
-        limit.line(GymText.MIN, 20f, mainText)
-        limit.line(GymText.min(book.min, true) + " Для окремої вправи число змінюється в «⋯».")
-        limit.choice(listOf(6, 8, 10, 12).map { "$it" to it }, book.min) { Workout.save(this, Workout.book(this).copy(min = it)) }
+        if (tab == 2) {
+            copies.removeAllViews()
+            copies.copies()
+            limit.visibility = if (book.days.isEmpty()) View.GONE else View.VISIBLE
+            limit.removeAllViews()
+            limit.line(GymText.MIN, 20f, mainText)
+            limit.line(GymText.min(book.min, true) + " Для окремої вправи число змінюється в «⋯».")
+            limit.choice(listOf(6, 8, 10, 12).map { "$it" to it }, book.min) { Workout.save(this, Workout.book(this).copy(min = it)) }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(changed)
+        shown = true
         draw()
         Backup.now(this)
     }
@@ -659,6 +664,7 @@ class GymActivity : GymScreen() {
         prefs.unregisterOnSharedPreferenceChangeListener(changed)
         banner.removeCallbacks(ticking)
         counting = false
+        shown = false
         super.onPause()
     }
 }
@@ -829,6 +835,12 @@ class GymTextActivity : OliveActivity() {
                 button("Поділитися копією") {
                     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, Workout.book(this@GymTextActivity).write()), null))
+                }
+            }
+            Workout.kept(this@GymTextActivity).firstOrNull()?.let { old ->
+                button("Записи до оновлення") {
+                    input.setText(old.readText())
+                    say("Це записи до останнього оновлення. Перевір їх і натисни «Зберегти»")
                 }
             }
             input = field("Записи", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or

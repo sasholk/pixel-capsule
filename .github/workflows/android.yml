@@ -26,7 +26,7 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('app/build.gradle') }}
           restore-keys: robolectric-
-      - run: ./gradlew checkState :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - run: ./gradlew checkState :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest :app:lintDebug
       - run: python3 scripts/motion-report.py
       - name: Enable emulator acceleration
         run: |

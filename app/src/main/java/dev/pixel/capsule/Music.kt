@@ -63,9 +63,10 @@ class Music(context: Context, private val emit: (MediaController?) -> Unit, priv
 
     private var displayed: android.media.session.MediaSession.Token? = null
     private var waiting = false
-    private val expireTransition = Runnable {
+    private val expireTransition: Runnable = Runnable {
         waiting = false
-        displayed = null
+        // A slow connection must not close the player that is being looked at.
+        if (!holding()) displayed = null
         render()
     }
 

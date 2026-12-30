@@ -501,7 +501,7 @@ class Player(context:Context, resize:()->Unit) : View(context) {
                 drawRoundRect(mid+37+i*5,cy-a,mid+40+i*5,cy+a,2f,2f,ink)
             }
             if (moving && !animating && coverAnimator == null && isAttachedToWindow)
-                postOnAnimationDelayed(redraw, 24L)
+                postOnAnimationDelayed(redraw, 50L)
         }
         // Move one cover between anchors rather than swapping two images mid-transition.
         val artX = mid-49 + (100-mid)*x

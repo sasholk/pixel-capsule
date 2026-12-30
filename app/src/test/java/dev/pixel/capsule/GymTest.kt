@@ -367,6 +367,19 @@ class GymTest {
         assertEquals(listOf(GymSet(40.0, 12), GymSet(45.0, 9), null), was)
     }
 
+    @Test fun fourSetsFitOneLineOfTheCard() {
+        Workout.save(context, GymBook.read("# День\nСтанок із довгою назвою\n21х12 // 23.5х12 // 26х18 // 28.5х15"))
+        val activity = org.robolectric.Robolectric.buildActivity(GymActivity::class.java).setup().get()
+        val found = arrayListOf<android.view.View>()
+        val root = activity.window.decorView
+        root.findViewsWithText(found, "Було ", android.view.View.FIND_VIEWS_WITH_TEXT)
+        val info = found.filterIsInstance<android.widget.TextView>().single()
+        Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }.let { image ->
+            File("build/reports/player/row.png").apply { parentFile!!.mkdirs() }.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        assertEquals("${info.text}", 2, info.lineCount)
+    }
+
     @Test fun finishedWorkoutHasAResult() {
         fun done(e: Exercise, weight: Double, date: String, place: Int) =
             e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))

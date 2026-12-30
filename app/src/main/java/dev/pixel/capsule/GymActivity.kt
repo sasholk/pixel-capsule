@@ -97,16 +97,20 @@ class GymActivity : GymScreen() {
             row().apply {
                 text = column {
                     minimumHeight = dp(48)
-                    title = line(name, 18f, mainText)
+                    // The state shares the line of the name, so the numbers below get the whole width.
+                    row().apply {
+                        title = line(name, 18f, mainText)
+                        title.layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                        state = line("", 14f, olive)
+                        state.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        state.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) }
+                    }
                     info = line("")
                 }
                 (text.layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
                 text.setOnClickListener { pick() }
                 text.setOnLongClickListener { drag = Drag(this@Row); true }
                 text.setOnTouchListener { _, event -> touch(event) }
-                state = line("", 14f, olive)
-                state.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                state.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) }
                 val more = button("⋯") { toggle() }
                 more.background = RippleDrawable(ColorStateList.valueOf(0x446f8053), null, shape(-1, 24))
                 more.contentDescription = "Налаштувати: $name"

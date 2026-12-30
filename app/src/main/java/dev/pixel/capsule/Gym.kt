@@ -9,9 +9,10 @@ enum class Load(val label: String, val unit: String) {
 /** [note] keeps what follows the numbers, such as "+3" or "х10". */
 data class GymSet(val weight: Double, val reps: Int, val note: String = "")
 
-/** [place] is the order within that workout, 0 when unknown. [harder] overrides the rule for the next time. */
+/** [place] is the order within that workout, 0 when unknown. [harder] overrides the rule for the next time.
+    A [light] day stays in the history, but plans and comparisons do not see it. */
 data class GymSession(val sets: List<GymSet>, val date: String = "", val place: Int = 0, val harder: Boolean? = null,
-                      val memo: String = "")
+                      val memo: String = "", val light: Boolean = false)
 
 /** [count] is the number of sets in the plan, 0 repeats the last workouts. */
 data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0, val rest: Int = 90,
@@ -20,7 +21,7 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
 
     /** A tired body lifts less, so the first exercise of a workout is compared with other first ones. */
     fun basis(date: String, first: Boolean): GymSession? {
-        val past = sessions.filter { it.date.isEmpty() || it.date != date }
+        val past = sessions.filter { it.date.isEmpty() || it.date != date }.let { all -> all.filter { !it.light }.ifEmpty { all } }
         // Older workouts are too light to be a fair comparison.
         return past.takeLast(3).lastOrNull { if (first) it.place == 1 else it.place > 1 } ?: past.lastOrNull()
     }
@@ -32,7 +33,7 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
     /** Sets missed on an unfinished day come from the days before it, so the plan does not shrink. */
     fun whole(session: GymSession): GymSession {
         val at = sessions.indexOfFirst { it === session }
-        val recent = sessions.subList(maxOf(0, at - 2), maxOf(0, at)).reversed()
+        val recent = sessions.subList(0, maxOf(0, at)).filter { !it.light }.takeLast(2).reversed()
         return session.copy(sets = recent.fold(fit(session.sets)) { sets, it -> sets + fit(it.sets).drop(sets.size) })
     }
 
@@ -43,7 +44,7 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
 
     /** The nearest weight already used on this machine, or a small step where none is close. */
     fun step(weight: Double, up: Boolean): Double {
-        val near = sessions.flatMap { it.sets }.map { it.weight }.filter { if (up) it > weight else it < weight }
+        val near = sessions.filter { !it.light }.flatMap { it.sets }.map { it.weight }.filter { if (up) it > weight else it < weight }
             .minByOrNull { abs(it - weight) }?.takeIf { abs(it - weight) <= 7.0 }
         if (load == Load.LAPS) return (weight + if (up) 1 else -1).coerceAtLeast(1.0)
         val size = if (weight < 25 && load == Load.KG) 2.5 else 5.0
@@ -63,10 +64,25 @@ data class Exercise(val name: String, val load: Load = Load.KG, val min: Int = 0
 
     private fun fill(sets: List<GymSet>) = if (sets.isEmpty()) sets else sets + List(maxOf(0, count - sets.size)) { sets.last() }
 
-    fun plan(date: String, first: Boolean, common: Int): List<GymSet> {
+    /** One set less than the last time, without the hardest one. Equal sets get one step easier instead. */
+    private fun ease(session: GymSession): List<GymSet> {
+        val sets = fill(fit(session.sets).map { it.copy(note = "") })
+        if (sets.any { it.weight != sets[0].weight }) {
+            val hardest = sets.map { it.weight }.let { if (load == Load.HELP) it.min() else it.max() }
+            val at = sets.indexOfLast { it.weight == hardest }
+            return sets.filterIndexed { i, _ -> i != at }
+        }
+        return sets.take(maxOf(1, sets.size - 1)).map { set ->
+            set.copy(weight = step(set.weight, load == Load.HELP).takeIf { it > 0 } ?: set.weight)
+        }
+    }
+
+    fun plan(date: String, first: Boolean, common: Int, light: Boolean = false): List<GymSet> {
         val basis = basis(date, first)?.let(::whole)?.takeIf { it.sets.isNotEmpty() }
             ?: return List(if (count > 0) count else 4) { on(date)?.sets?.lastOrNull()?.copy(note = "") ?: GymSet(if (load == Load.LAPS) 6.0 else 20.0, 12) }
-        return next(basis, harder(basis, common))
+        // With only light days so far there is nothing to grow from or to ease.
+        if (basis.light) return next(basis, false)
+        return if (light) ease(basis) else next(basis, harder(basis, common))
     }
 }
 
@@ -165,6 +181,7 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                     if (s.place > 0) append(" | місце ${s.place}")
                     if (s.date.isNotEmpty()) append(" | ${s.date}")
                     s.harder?.let { append(if (it) " | важче" else " | так само") }
+                    if (s.light) append(" | легкий день")
                     if (s.memo.isNotEmpty()) append(" | ${s.memo}")
                     append('\n')
                 }
@@ -204,6 +221,7 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
                 part.startsWith("місце ") -> result.copy(place = part.drop(6).trim().toIntOrNull() ?: 0)
                 part == "важче" -> result.copy(harder = true)
                 part == "так само" -> result.copy(harder = false)
+                part == "легкий день" -> result.copy(light = true)
                 part.isEmpty() -> result
                 else -> result.copy(memo = listOf(result.memo, part).filter { it.isNotEmpty() }.joinToString(" | "))
             }
@@ -276,5 +294,5 @@ data class GymCard(
     val name: String, val sets: List<GymSet>, val done: Int, val cursor: Int, val load: Load,
     val current: GymSet, val was: GymSet?, val rest: Int?, val restOf: Int, val next: List<GymSet>?, val harder: Boolean,
     val editing: Boolean, val before: Boolean, val after: Boolean, val finish: Boolean,
-    val extra: Boolean = false
+    val extra: Boolean = false, val light: Boolean = false
 )

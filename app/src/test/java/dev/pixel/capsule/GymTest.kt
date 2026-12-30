@@ -380,6 +380,86 @@ class GymTest {
         assertEquals("${info.text}", 2, info.lineCount)
     }
 
+    @Test fun lightDayDoesNotTouchTheNextPlanOrProgress() {
+        val text = "# День\nА\n20х12 // 25х12 // 30х10 // 35х9 | місце 1 | 2026-01-01"
+        val before = GymBook.read(text).exercises[0]
+        val book = GymBook.read("$text\n20х12 // 25х30 // 30х8 | місце 1 | 2026-01-03 | легкий день")
+        val e = book.exercises[0]
+        assertEquals(book, GymBook.read(book.write()))
+        assertNull(GymBook.doubt(book.write()))
+        assertEquals(before.plan("2026-01-05", true, 8), e.plan("2026-01-05", true, 8))
+        assertEquals(before.sessions[0], e.basis("2026-01-05", true))
+        assertEquals(Outcome.LIGHT, Progress.outcome(e, e.sessions[1]))
+        assertEquals(Progress.shown(before), Progress.shown(e))
+        val after = e.copy(sessions = e.sessions + GymSession(listOf(GymSet(40.0, 9)), "2026-01-05", 1))
+        assertEquals("Better than the normal day", Outcome.BETTER, Progress.outcome(after, after.sessions[2]))
+        assertTrue("Two earlier sessions are needed, a light one does not count", Progress.records(GymBook(listOf(GymDay("День", listOf(after))))).isEmpty())
+        assertFalse("An old remark is not a light day", GymBook.read("$text | легко").exercises[0].sessions[0].light)
+        val only = GymBook.read("# День\nА\n40х12 // 40х12 | 2026-01-03 | легкий день").exercises[0]
+        for (light in listOf(true, false)) assertEquals(listOf(40.0, 40.0), weights(only.plan("2026-01-05", true, 8, light)))
+        val odd = GymBook.read("# День\nА\n40х12 | 2026-01-01\n42.5х3 | 2026-01-03 | легкий день").exercises[0]
+        assertEquals(listOf(45.0), weights(odd.plan("2026-01-05", true, 8)))
+        assertEquals("The light day is still a workout", 2, book.visits().size)
+    }
+
+    @Test fun lightPlanIsEasier() {
+        fun light(line: String) = weights(GymBook.read("# День\n$line").exercises[0].plan("2026-01-05", true, 8, true))
+        assertEquals(listOf(20.0, 25.0, 30.0), light("А\n20х12 // 25х12 // 30х10 // 35х9"))
+        assertEquals(listOf(35.0, 35.0), light("А\n40х12 // 40х12 // 40х12"))
+        assertEquals("Less help is harder", listOf(60.0, 55.0), light("А | противага\n60х10 // 55х10 // 50х10"))
+        assertEquals(listOf(55.0), light("А | противага\n50х10 // 50х10"))
+        assertEquals(listOf(6.0), light("А | кола\n7х1"))
+        assertEquals("There is nothing easier", listOf(2.5), light("А\n2.5х10"))
+    }
+
+    @Test fun lightDayCanStartInTheMiddle() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10\nБ\n20х10 // 25х10 // 30х10"))
+        Workout.start(context, 0)
+        repeat(2) { Workout.command(context, "ok") }
+        Workout.setLight(context, true)
+        val done = Workout.card(context)!!
+        assertFalse("A finished exercise stays normal", done.light)
+        assertEquals(listOf(50.0, 55.0), weights(done.next!!))
+        Workout.select(context, 1)
+        assertEquals(listOf(20.0, 25.0), weights(Workout.card(context)!!.sets))
+        repeat(2) { Workout.command(context, "ok") }
+        val card = Workout.card(context)!!
+        assertTrue(card.light && card.finish)
+        assertEquals("As if the light day never was", listOf(25.0, 30.0, 35.0), weights(card.next!!))
+        assertEquals(listOf(false, true), Workout.book(context).exercises.map { it.sessions.last().light })
+        Workout.finish(context)
+        assertFalse(Workout.light(context))
+        context.prefs.edit().putString("gymLight", "2026-01-01").commit()
+        assertFalse("Forgotten long ago", Workout.light(context))
+    }
+
+    @Test fun lightDaySwitchedOnByMistakeIsUndone() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10 // 50х10"))
+        Workout.setLight(context, true)
+        Workout.start(context, 0)
+        Workout.command(context, "ok")
+        fun marked() = Workout.book(context).exercises[0].sessions.last().light
+        assertTrue(marked())
+        Workout.setLight(context, false)
+        assertFalse(marked() || Workout.card(context)!!.light)
+        assertEquals("The set itself stays", listOf(GymSet(40.0, 10)), Workout.book(context).exercises[0].sessions.last().sets)
+        Workout.setLight(context, true)
+        repeat(2) { Workout.command(context, "ok") }
+        Workout.setLight(context, false)
+        assertTrue("A finished light exercise stays light", marked())
+    }
+
+    @Test fun expiredWorkoutEndsItsLightDay() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10"))
+        Workout.setLight(context, true)
+        Workout.start(context, 0)
+        assertTrue(Workout.light(context))
+        context.prefs.edit().putLong("gymAt", System.currentTimeMillis() - 7 * 3600_000L).commit()
+        assertFalse(Workout.light(context))
+        Workout.start(context, 0)
+        assertFalse(Workout.light(context))
+    }
+
     @Test fun finishedWorkoutHasAResult() {
         fun done(e: Exercise, weight: Double, date: String, place: Int) =
             e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))

@@ -158,6 +158,7 @@ class GymActivity : GymScreen() {
             val active = Workout.active(now)
             val today = if (active) Workout.today(now, e) else e.on(LocalDate.now().toString())
             val plan = Workout.plan(now, e)
+            val light = Workout.light(now)
             val count = today?.sets?.size ?: 0
             title.setTextColor(if (active && day == Workout.day(now) && index == Workout.index(now)) olive else mainText)
             val was = (if (count > 0) e.basis(today!!.date, today.place == 1) else Workout.basis(now, e))?.takeIf { it.sets.isNotEmpty() }
@@ -167,15 +168,16 @@ class GymActivity : GymScreen() {
                 e.sessions.isEmpty() -> "Нова вправа"
                 else -> "План ${GymBook.weights(plan)}"
             }
-            val basis = Workout.basis(now, e)?.takeIf { it.sets.isNotEmpty() }
+            val basis = Workout.basis(now, e)?.takeIf { it.sets.isNotEmpty() && !it.light }
             val harder = basis != null && e.harder(e.whole(basis), Workout.book(now).min)
             state.text = when {
                 active && count >= plan.size -> "готово"
                 active && count > 0 -> "$count/${plan.size}"
+                count == 0 && light -> "легко"
                 basis == null || count > 0 -> ""
                 else -> if (harder) "важче" else "так само"
             }
-            state.setTextColor(if (count > 0 || harder) olive else muted)
+            state.setTextColor(if (count > 0 || harder && !light) olive else muted)
             text.contentDescription = listOf(name, info.text, state.text).filter { it.isNotEmpty() }.joinToString(". ")
             if (menu !== this) return
             box.removeAllViews()
@@ -186,7 +188,7 @@ class GymActivity : GymScreen() {
             val now = this@GymActivity
             val common = Workout.book(now).min
             val basis = Workout.basis(now, e)
-            if (basis != null && basis.sets.isNotEmpty()) {
+            if (basis != null && basis.sets.isNotEmpty() && !basis.light && !Workout.light(now)) {
                 line("$whenNext важче чи так само?", 15f, mainText)
                 choice(listOf("Важче" to true, "Так само" to false), e.harder(e.whole(basis), common)) {
                     Workout.setHarder(now, day, index, basis, it)
@@ -602,6 +604,11 @@ class GymActivity : GymScreen() {
                 Workout.finish(this)
                 if (recorded) open(1)
             }
+            if (exercises.isNotEmpty()) {
+                val light = Workout.light(this)
+                head.button(if (light) "Легкий день увімкнено" else "Легкий день", light) { Workout.setLight(this, !light) }
+                if (light) head.line(GymText.LIGHT, 14f)
+            }
             if (active && !prefs.getBoolean("enabled", false)) head.line("Капсулу вимкнено. Увімкни її на екрані «Моя капсула».")
         }
         if (rows.map { it.name } != exercises.map { it.name } || rows.isEmpty()) {
@@ -646,6 +653,7 @@ object GymText {
     const val MIN = "Скільки повторень треба, щоб стало важче"
     const val HARDER = "«Так само» повторить минулий раз, «Важче» додасть навантаження. Діє лише на один раз."
     const val REST = "Відлік почнеться сам після «Готово». У капсулі можна додати 30 с або почати раніше."
+    const val LIGHT = "Минулий раз без найважчого підходу. Наступний план і прогрес цей день не врахують. Вимкнеться сам."
     const val LOAD = "Що означає число в підході"
     const val EMPTY = "Додай першу вправу нижче або встав свої нотатки."
     const val COPY = "Записи є лише в цьому застосунку. Вибери файл, і він оновлюватиметься після кожного тренування. Щоб вберегти записи від втрати телефона, вибери хмару."
@@ -659,6 +667,7 @@ object GymText {
         "Після останнього підходу вибери «Важче» або «Так само» на наступний раз і натисни «Наступна вправа».",
         "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший, якщо кількість підходів у «⋯» не задано.",
         "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
+        "Погано почуваєшся? «Легкий день» дасть менше підходів і ваги. Після нього план іде від останнього звичайного тренування.",
         "Щоб перейменувати день, утримуй його назву. Вправу можна перейменувати в «⋯», там само вибрати кількість підходів.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
         "Після «Завершити» побачиш підсумок. Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування, там можна виправити підхід."

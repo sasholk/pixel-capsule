@@ -76,7 +76,7 @@ class IslandService : AccessibilityService() {
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "signalQuiet", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest", "hush", "hushEnd",
+            "signal", "signalQuiet", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest", "gymLight", "hush", "hushEnd",
             "copyUri", "copyAt", "copyHash", "copyFailed" -> {}
             else -> sync()
         }

@@ -738,6 +738,12 @@ class CapsuleSmoke : Instrumentation() {
             check(automation.rootInActiveWindow.packageName != ctx.packageName) { "Did not return to the previous application" }
             open(GymActivity::class.java)
             screen("31-gym-again", "Станок Б · ".take(8))
+            press("Легкий день")
+            screen("31-gym-light", "Легкий день увімкнено")
+            check(Workout.light(ctx)) { "The light day is off" }
+            press("Легкий день увімкнено")
+            await("light day off") { !Workout.light(ctx) }
+            screen("31-gym-normal", "Легкий день")
             fun menu() = check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Налаштувати: Станок Б").first()
                 .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "No exercise menu" }
             menu()

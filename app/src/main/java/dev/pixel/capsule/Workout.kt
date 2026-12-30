@@ -93,6 +93,7 @@ object Workout {
 
     fun start(context: Context, day: Int) {
         clearDraft()
+        if (!light(context)) context.prefs.edit().remove("gymLight").apply()
         context.prefs.edit().putInt("gymDay", day).putInt("gymIndex", 0)
             .putString("gymDate", LocalDate.now().toString()).putLong("gymAt", System.currentTimeMillis()).apply()
         Hush.on(context)
@@ -102,7 +103,7 @@ object Workout {
     fun finish(context: Context) {
         clearDraft()
         stopRest(context)
-        context.prefs.edit().remove("gymDate").apply()
+        context.prefs.edit().remove("gymDate").remove("gymLight").apply()
         Hush.off(context)
         touch(context)
         Backup.now(context)
@@ -139,8 +140,34 @@ object Workout {
         return place(context, exercise, date) == 1 && (exercise.on(date) != null || list(context).getOrNull(index(context)) === exercise)
     }
 
-    fun plan(context: Context, exercise: Exercise): List<GymSet> =
-        exercise.plan(date(context).orEmpty(), first(context, exercise), book(context).min)
+    /** The light day belongs to its date, so a forgotten one does not ease the next workout. */
+    fun light(context: Context): Boolean {
+        val date = date(context)
+        // A date without a workout is left by an expired one, and its light day is over too.
+        if (date == null && context.prefs.contains("gymDate")) return false
+        return context.prefs.getString("gymLight", null) == (date ?: LocalDate.now().toString())
+    }
+
+    fun setLight(context: Context, on: Boolean) {
+        clearDraft()
+        val date = date(context)
+        val edit = context.prefs.edit().putString("gymLight", if (on) date ?: LocalDate.now().toString() else null)
+        if (date == null) edit.remove("gymDate")
+        edit.apply()
+        // Switched on by mistake: the exercise that is still going on becomes normal again.
+        val exercise = list(context).getOrNull(index(context))
+        val session = exercise?.let { today(context, it) }
+        if (!on && session?.light == true && session.sets.size < plan(context, exercise).size)
+            save(context, book(context).change(day(context), index(context)) { e ->
+                e.copy(sessions = e.sessions.map { if (it === session) it.copy(light = false) else it })
+            })
+        touch(context)
+    }
+
+    private fun light(context: Context, exercise: Exercise) = light(context) || today(context, exercise)?.light == true
+
+    fun plan(context: Context, exercise: Exercise, light: Boolean = light(context, exercise)): List<GymSet> =
+        exercise.plan(date(context).orEmpty(), first(context, exercise), book(context).min, light)
 
     fun basis(context: Context, exercise: Exercise): GymSession? =
         exercise.basis(date(context).orEmpty(), first(context, exercise))
@@ -208,8 +235,8 @@ object Workout {
             draft ?: if (editing) done[edited] else plan.getOrNull(cursor) ?: done.lastOrNull()?.copy(note = "") ?: plan.last(),
             basis(context, exercise)?.sets?.getOrNull(cursor),
             Clocks.timerLeft(context)?.takeIf { resting(context) }?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
-            if (over && session != null) exercise.next(session, harder) else null, harder,
-            editing, index > 0, index < list.lastIndex, over && following(context) == null, extra)
+            if (!over || session == null) null else if (session.light) plan(context, exercise, false) else exercise.next(session, harder), harder,
+            editing, index > 0, index < list.lastIndex, over && following(context) == null, extra, if (over && session != null) session.light else light(context, exercise))
     }
 
     /** The set to do after the rest, for the places that show it as text. */
@@ -264,10 +291,10 @@ object Workout {
         val set = card.current
         context.prefs.edit().putLong("gymAt", System.currentTimeMillis()).apply()
         Hush.extend(context)
-        fun store(sets: List<GymSet>) = save(context, book(context).change(day, index) { e ->
+        fun store(sets: List<GymSet>, light: Boolean = session?.light == true) = save(context, book(context).change(day, index) { e ->
             val kept = e.sessions.filter { it !== session }
             e.copy(sessions = if (sets.isEmpty()) kept else
-                kept + (session ?: GymSession(emptyList(), date, place(context, exercise, date))).copy(sets = sets))
+                kept + (session ?: GymSession(emptyList(), date, place(context, exercise, date))).copy(sets = sets, light = light))
         })
         when {
             command == "w-" || command == "w+" -> draft = set.copy(weight = exercise.step(set.weight, command == "w+"))
@@ -280,7 +307,8 @@ object Workout {
             }
             command == "ok" && card.next == null -> {
                 clearDraft()
-                store(session?.sets.orEmpty() + set)
+                // An extra set after a normal exercise does not make it light.
+                store(session?.sets.orEmpty() + set, session?.light == true || card.light && !card.extra)
                 startRest(context, exercise.rest)
             }
             command == "drop" && card.editing -> {

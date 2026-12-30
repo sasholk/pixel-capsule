@@ -22,7 +22,7 @@ import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class Outcome { BETTER, SAME, LOWER, OTHER_ORDER, FIRST }
+enum class Outcome { BETTER, SAME, LOWER, OTHER_ORDER, FIRST, LIGHT }
 
 /** Everything the progress screens show is derived from the records, nothing extra is stored. */
 object Progress {
@@ -34,7 +34,8 @@ object Progress {
     private fun top(e: Exercise, s: GymSession) = e.best(s).let { best -> best to s.sets.filter { it.weight == best }.maxOf { it.reps } }
 
     fun outcome(e: Exercise, session: GymSession): Outcome {
-        val past = e.copy(sessions = e.sessions.filter { it.sets.isNotEmpty() && it.date != session.date })
+        if (session.light) return Outcome.LIGHT
+        val past = e.copy(sessions = e.sessions.filter { it.sets.isNotEmpty() && !it.light && it.date != session.date })
         val basis = past.basis(session.date, session.place == 1) ?: return Outcome.FIRST
         val before = basis.takeIf { comparable(session, it) }
             ?: past.sessions.takeLast(3).lastOrNull { comparable(session, it) } ?: return Outcome.OTHER_ORDER
@@ -45,7 +46,7 @@ object Progress {
     }
 
     /** The same sessions on the card and on the large chart. */
-    fun shown(e: Exercise) = e.sessions.filter { it.sets.isNotEmpty() }.takeLast(12)
+    fun shown(e: Exercise) = e.sessions.filter { it.sets.isNotEmpty() && !it.light }.takeLast(12)
 
     fun start(shown: List<GymSession>) = shown.dropLast(1).firstOrNull { comparable(it, shown.last()) }
 
@@ -57,6 +58,7 @@ object Progress {
     fun headline(outcomes: List<Outcome>): String {
         val better = outcomes.count { it == Outcome.BETTER }
         return when {
+            outcomes.isNotEmpty() && outcomes.all { it == Outcome.LIGHT } -> "Легкий день. План і прогрес не змінились"
             outcomes.none { it == Outcome.BETTER || it == Outcome.SAME || it == Outcome.LOWER } -> "Є з чого почати порівняння"
             better > 0 -> "$better ${GymText.count(better, "вправа", "вправи", "вправ")} краще, ніж минулого разу"
             Outcome.LOWER !in outcomes -> "Так само, як минулого разу"
@@ -79,6 +81,7 @@ object Progress {
                     Outcome.LOWER -> "нижче"
                     Outcome.OTHER_ORDER -> "інший порядок"
                     Outcome.FIRST -> "вперше"
+                    Outcome.LIGHT -> "легко"
                 }, record || outcome == Outcome.BETTER)
             }))
     }
@@ -87,7 +90,7 @@ object Progress {
 
     /** A record is the hardest weight so far, or more repetitions with it. Two earlier sessions make it meaningful. */
     fun records(book: GymBook): List<Record> = book.exercises.mapNotNull { e ->
-        val all = e.sessions.filter { it.sets.isNotEmpty() }
+        val all = e.sessions.filter { it.sets.isNotEmpty() && !it.light }
         (all.lastIndex downTo 2).firstNotNullOfOrNull { i ->
             val earlier = all.take(i).flatMap { it.sets }
             val hardest = earlier.maxOf { gain(e, it.weight, 0.0) }
@@ -101,8 +104,8 @@ object Progress {
     /** Exercises of the last workout come first, then the ones with the longest history. */
     fun featured(book: GymBook): List<Exercise> {
         val last = book.visits().firstOrNull()?.done?.map { it.first }.orEmpty()
-        val known = book.exercises.filter { e -> e.sessions.any { it.sets.isNotEmpty() } }
-        return (last.filter { it.sessions.size > 1 } + known.sortedByDescending { it.sessions.size }).distinctBy { System.identityHashCode(it) }.take(4)
+        val known = book.exercises.filter { shown(it).isNotEmpty() }
+        return (last.filter { shown(it).size > 1 } + known.sortedByDescending { it.sessions.size }).distinctBy { System.identityHashCode(it) }.take(4)
     }
 
     /** Four whole weeks from Monday, the current one is last. Null marks the days ahead. */
@@ -342,7 +345,7 @@ abstract class GymScreen : OliveActivity() {
                 }, LinearLayout.LayoutParams(0, dp(10), 1f).apply { if (childCount > 0) marginStart = dp(6) })
             }
             for ((label, which) in listOf("Так само" to Outcome.SAME, "Нижче" to Outcome.LOWER, "Інший порядок, не порівнюємо" to Outcome.OTHER_ORDER,
-                "Вперше" to Outcome.FIRST)) names(which).let { if (it.isNotEmpty()) line("$label: ${it.take(3).joinToString(", ")}" + if (it.size > 3) " і ще ${it.size - 3}" else "", 14f, ink) }
+                "Вперше" to Outcome.FIRST, "Легко" to Outcome.LIGHT)) names(which).let { if (it.isNotEmpty()) line("$label: ${it.take(3).joinToString(", ")}" + if (it.size > 3) " і ще ${it.size - 3}" else "", 14f, ink) }
             opens { startActivity(Intent(this@GymScreen, GymHistoryActivity::class.java)) }
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x336f8053), null, shape(-1, 32))
         }
@@ -413,7 +416,7 @@ class GymExerciseActivity : GymScreen() {
         if (list.isEmpty()) { body.card { line("У цьому дні ще немає вправ.") }; return }
         body.chart(list[index], animate)
         list.forEachIndexed { i, e ->
-            val best = e.sessions.lastOrNull { it.sets.isNotEmpty() }?.let { GymBook.number(e.best(it)) } ?: "—"
+            val best = Progress.shown(e).lastOrNull()?.let { GymBook.number(e.best(it)) } ?: "—"
             val open = i == index
             body.row().apply {
                 minimumHeight = dp(48)
@@ -437,7 +440,7 @@ class GymExerciseActivity : GymScreen() {
         line(e.name, 18f, mainText)
         val done = e.sessions.filter { it.sets.isNotEmpty() }
         val shown = Progress.shown(e)
-        if (shown.isEmpty()) { line("Ще немає записів"); return@card }
+        if (shown.isEmpty()) { line(if (done.isEmpty()) "Ще немає записів" else "Поки лише легкі дні. Графік з’явиться після звичайного."); return@card }
         val number = GymBook.number(e.best(shown.last()))
         line("", 44f, mainText).text = android.text.SpannableString("$number ${e.load.unit}").apply {
             setSpan(android.text.style.RelativeSizeSpan(.38f), number.length, length, 0)
@@ -455,7 +458,7 @@ class GymExerciseActivity : GymScreen() {
             if (shown.any { !Progress.comparable(it, shown.last()) }) line("Порожня крапка: іншим був порядок вправ, тому не порівнюємо.", 14f)
         }
         fun LinearLayout.sessions(list: List<GymSession>) = list.forEach { s ->
-            line((if (s.date.isEmpty()) "З нотаток" else date(s.date, "d MMM yyyy")) + (if (s.place > 0) " · була ${s.place}-ю" else ""), 14f)
+            line((if (s.date.isEmpty()) "З нотаток" else date(s.date, "d MMM yyyy")) + (if (s.place > 0) " · була ${s.place}-ю" else "") + if (s.light) " · легкий день" else "", 14f)
                 .setPadding(0, dp(8), 0, 0)
             line(GymText.sets(s), 15f, mainText)
         }
@@ -551,7 +554,7 @@ class GymHistoryActivity : GymScreen() {
         else body.line("Помилка в записі? Торкнися підходу, щоб виправити його.", 15f)
         for (visit in visits) body.card {
             line(date(visit.date, "d MMMM, EEEE"), 20f, mainText)
-            line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}")
+            line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}" + if (visit.done.any { it.second.light }) " · легкий день" else "")
             visit.done.forEachIndexed { i, (exercise, session) ->
                 line("${i + 1}. ${exercise.name}", 16f, mainText)
                 session.sets.indices.chunked(4).forEach { line ->

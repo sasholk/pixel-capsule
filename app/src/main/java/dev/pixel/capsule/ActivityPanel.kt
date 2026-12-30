@@ -428,7 +428,7 @@ class ActivityPanel(
         hits.clear()
         val mid = w/2
         val laps = card.load == Load.LAPS
-        label(card.name,mid,26f,18f,w-124,Color.WHITE,true)
+        label(card.name + if (card.light) " · легко" else "",mid,26f,18f,w-124,Color.WHITE,true)
         hits.add(RectF(64f,0f,w-64,42f) to "list")
         for ((x, sign, command) in listOf(Triple(36f,"‹","prev"), Triple(w-36,"›","next"))) {
             val works = if (command == "prev") card.before else card.after
@@ -451,8 +451,10 @@ class ActivityPanel(
         when {
             card.next != null && !card.editing -> {
                 label("Наступного разу " + card.next.joinToString(" · ") { GymBook.number(it.weight) },mid,122f,16f,w-40,Color.WHITE,true)
-                tile(16f,138f,mid-3,188f,"Важче","harder",card.harder)
-                tile(mid+3,138f,w-16,188f,"Так само","same",!card.harder)
+                if (card.light) label("Легкий день не змінює план",mid,168f,16f,w-40,muted,true) else {
+                    tile(16f,138f,mid-3,188f,"Важче","harder",card.harder)
+                    tile(mid+3,138f,w-16,188f,"Так само","same",!card.harder)
+                }
                 if (rest != null) label("Відпочинок ${GymBook.clock(rest)}",mid,219f,16f,w-40,muted,true)
                 tile(16f,238f,w*.4f,290f,"Ще підхід","extra")
                 tile(w*.4f+8,238f,w-16,290f,if (card.finish) "Завершити" else "Наступна вправа","following",true,17f)

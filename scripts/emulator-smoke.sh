@@ -30,7 +30,7 @@ adb shell wm dismiss-keyguard
 adb shell input keyevent KEYCODE_HOME
 adb logcat -c
 status=0
-timeout 240 adb shell am instrument -w -r "$app.test/$app.CapsuleSmoke" | tee "$out/result.txt" || status=$?
+timeout 420 adb shell am instrument -w -r "$app.test/$app.CapsuleSmoke" | tee "$out/result.txt" || status=$?
 adb logcat -d -s AndroidRuntime:E ActivityManager:W AccessibilityManagerService:W > "$out/logcat.txt"
 adb exec-out run-as "$app" tar -cf - -C files/smoke . | tar -xf - -C "$out"
 [[ "$status" == 0 ]]

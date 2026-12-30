@@ -29,7 +29,12 @@ object Clocks {
     private fun save(context: Context, kind: String, now: Long, clock: Snapshot) {
         val record = "${boot(context)}:$now:${clock.value}:${if (clock.running) 1 else 0}:${clock.duration}"
         context.prefs.edit().putString(kind, record).apply()
+        if (kind == "timer") Alarm.sync(context)
     }
+
+    /** Milliseconds until a running timer ends. */
+    fun timerLeft(context: Context): Long? =
+        read(context, "timer", SystemClock.elapsedRealtime())?.takeIf { it.running }?.value
 
     fun startTimer(context: Context, seconds: Int) {
         if (seconds <= 0) return
@@ -43,7 +48,10 @@ object Clocks {
     fun action(context: Context, kind: String, command: String) {
         if (kind != "timer" && kind != "watch") return
         when (command) {
-            "reset" -> context.prefs.edit().remove(kind).apply()
+            "reset" -> {
+                context.prefs.edit().remove(kind).apply()
+                if (kind == "timer") Alarm.sync(context)
+            }
             "toggle" -> {
                 val now = SystemClock.elapsedRealtime()
                 val clock = read(context, kind, now) ?: return

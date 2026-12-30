@@ -45,32 +45,43 @@ fun main() {
 }
 
 private fun checkPanelMotion() {
-    val full = PanelMotion.durationMs(0f, 1f)
-    check(full in 245L..255L)
-    check(PanelMotion.durationMs(.75f, 1f) in 120L..130L)
-    check(PanelMotion.durationMs(.6f, .6f) == 0L)
-    check(PanelMotion.ease(0f) == 0f && PanelMotion.ease(1f) == 1f)
-    check(PanelMotion.detailsAlpha(0f) == 0 && PanelMotion.detailsAlpha(1f) == 255)
-    check(PanelMotion.needsLargeWindow(true, 0f))
-    check(!PanelMotion.needsLargeWindow(false, 0f))
+    check(PanelMotion.detailsAlpha(0f) == 0f && PanelMotion.detailsAlpha(1f) == 1f)
+    check(PanelMotion.compactAlpha(0f) == 1f && PanelMotion.controlsAlpha(1f) == 1f)
+    for (row in 0..3) check(PanelMotion.rowAlpha(.45f, row) == 0f && PanelMotion.rowAlpha(1f, row) == 1f)
+    val end = PanelMotion.SETTLE_MS / 1000f
+    // Slightly below ROOM: the panel also covers a part of the camera row.
+    val limit = PanelMotion.ROOM - .005f
     for (hz in listOf(60, 90, 120)) {
-        val frames = (full * hz / 1000).toInt()
-        var previous = 0f
-        for (i in 1..frames) {
-            val current = PanelMotion.ease(i.toFloat() / frames)
-            check(current > previous && current <= 1f)
-            check(PanelMotion.detailsAlpha(current) >= PanelMotion.detailsAlpha(previous))
-            // Reverse from every sampled frame. The window must survive until the final frame.
-            var last = current
-            val steps = maxOf(1, (PanelMotion.durationMs(current, 0f) * hz / 1000).toInt())
-            for (j in 0..steps) {
-                val closing = current * (1f - PanelMotion.ease(j.toFloat() / steps))
-                if (j == 0) check(closing == current)
-                check(closing in 0f..last)
-                check(PanelMotion.needsLargeWindow(false, closing) == (j < steps))
-                last = closing
+        val frames = (end * hz).toInt()
+        for (turn in 1..frames) {
+            val x = Spring(0f)
+            val y = Spring(0f)
+            PanelMotion.aim(x, y, true)
+            var peak = 0f
+            for (i in 0..turn) {
+                val before = x.value
+                x.at(i.toFloat() / hz)
+                y.at(i.toFloat() / hz)
+                check(x.value in before..1f)
+                peak = maxOf(peak, y.value)
             }
-            previous = current
+            // Reverse from every sampled frame: no jump, and the window can shrink at the end.
+            val from = x.value to y.value
+            PanelMotion.aim(x, y, false)
+            x.at(0f)
+            y.at(0f)
+            check(kotlin.math.abs(x.value - from.first) < 1e-4f && kotlin.math.abs(y.value - from.second) < 1e-4f)
+            for (i in 1..frames) { y.at(i.toFloat() / hz); peak = maxOf(peak, y.value) }
+            y.at(end)
+            check(kotlin.math.abs(y.value) < .005f)
+            // And open again halfway through the return.
+            y.at(.08f)
+            PanelMotion.aim(x, y, true)
+            for (i in 0..frames) { y.at(i.toFloat() / hz); peak = maxOf(peak, y.value) }
+            y.at(end)
+            check(kotlin.math.abs(y.value - 1f) < .005f)
+            check(peak <= limit) { "Spring leaves the window: $peak" }
+            if (turn == frames) check(peak > 1.02f) { "No visible spring" }
         }
     }
     println("Panel motion checks passed (60/90/120 Hz samples and reversals)")
@@ -99,8 +110,17 @@ private fun checkActivities() {
     check(queue.map { it.kind } == listOf("audio", "power", "timer", "watch", "music"))
     check(Activities.cycle(queue, "music") == "audio")
     check(Activities.cycle(queue, "timer") == "watch")
+    check(Activities.cycle(queue, "audio", -1) == "music")
     check(Activities.cycle(emptyList(), "music") == null)
     check(Activities.ordered(listOf(timer.copy(finished = true)), listOf(plug), true).first().finished)
     check(Activities.ordered(listOf(watch), emptyList(), false) == listOf(watch))
+    val done = timer.copy(finished = true)
+    val crowded = Activities.ordered(listOf(done), listOf(plug), true)
+    check(Activities.current(crowded, listOf(plug), true, "music") == plug)
+    check(Activities.current(crowded, listOf(plug), false, "music")?.kind == "music")
+    check(Activities.current(crowded, emptyList(), true, null) == done)
+    val outage = LiveItem("grid", "Відключення", "28 хв")
+    check(Activities.ordered(emptyList(), emptyList(), true, outage).map { it.kind } == listOf("music", "grid"))
+    check(Activities.ordered(emptyList(), listOf(outage), true, outage).map { it.kind } == listOf("grid", "music"))
     check(Activities.percent(3, 4) == "75%" && Activities.percent(1, 0) == "—")
 }

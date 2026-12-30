@@ -206,7 +206,7 @@ object Workout {
         return GymCard(exercise.name, List(maxOf(plan.size, done.size + if (extra) 1 else 0)) { done.getOrNull(it) ?: plan.getOrNull(it) ?: done.last() },
             done.size, cursor, exercise.load,
             draft ?: if (editing) done[edited] else plan.getOrNull(cursor) ?: done.lastOrNull()?.copy(note = "") ?: plan.last(),
-            basis(context, exercise)?.let(exercise::whole)?.sets?.getOrNull(cursor),
+            basis(context, exercise)?.sets?.getOrNull(cursor),
             Clocks.timerLeft(context)?.takeIf { resting(context) }?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
             if (over && session != null) exercise.next(session, harder) else null, harder,
             editing, index > 0, index < list.lastIndex, over && following(context) == null, extra)

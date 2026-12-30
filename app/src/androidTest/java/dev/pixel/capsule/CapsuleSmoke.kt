@@ -728,6 +728,7 @@ class CapsuleSmoke : Instrumentation() {
             await("gym rest for the banner") { Workout.resting(ctx) }
             press(.5f, 20f)
             screen("31-gym-list", "Станок Б · ")
+            screen("31-gym-list-was", "Було 40х12 · 45х12 · 50х10")
             fun listed() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Прогрес")?.isNotEmpty() == true
             fun spot(text: String) = android.graphics.Rect().also {
                 automation.rootInActiveWindow.findAccessibilityNodeInfosByText(text).first().getBoundsInScreen(it)

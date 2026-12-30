@@ -463,14 +463,16 @@ class ActivityPanel(
                 drawRoundRect(16f,198f,w-16,204f,3f,3f,ink)
                 ink.color = olive
                 drawRoundRect(16f,198f,16+(w-32)*(rest.toFloat()/card.restOf).coerceAtMost(1f),204f,3f,3f,ink)
+                card.was?.let { label("Було ${GymBook.number(it.weight)}" + if (laps) " кіл" else " × ${it.reps}",mid,226f,15f,w-40,muted,true) }
                 tile(16f,238f,96f,290f,"+30 с","more")
                 tile(104f,238f,w-16,290f,"Почати ${GymBook.number(card.current.weight)}" +
                     if (laps) " кіл" else " × ${card.current.reps}","skip",true,17f)
             }
             else -> {
                 val weight = GymBook.number(card.current.weight)
-                if (laps) stepper(16f,w-16,weight,card.load.unit,"w") else {
-                    stepper(16f,mid-5,weight,card.load.unit,"w")
+                val unit = card.load.unit + (card.was?.let { ", було ${GymBook.number(it.weight)}" } ?: "")
+                if (laps) stepper(16f,w-16,weight,unit,"w") else {
+                    stepper(16f,mid-5,weight,unit,"w")
                     stepper(mid+5,w-16,"${card.current.reps}",card.was?.let { "повторень, було ${it.reps}" } ?: "повторень","r")
                 }
                 if (card.editing) tile(16f,238f,mid-4,290f,"Видалити","drop")

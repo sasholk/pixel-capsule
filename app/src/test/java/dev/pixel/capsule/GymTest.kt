@@ -360,6 +360,13 @@ class GymTest {
         assertFalse("The next set is on already", Workout.type(context, 0 to 0, card, 99.0, 9))
     }
 
+    @Test fun previousResultIsNotFilledFromOlderWorkouts() {
+        Workout.save(context, GymBook.read("# День\nА | підходів 3\n40х12 // 45х12 // 50х10 | місце 1 | 2026-01-01\n40х12 // 45х9 | місце 1 | 2026-01-03"))
+        Workout.start(context, 0)
+        val was = List(3) { Workout.card(context)!!.was.also { Workout.command(context, "ok") } }
+        assertEquals(listOf(GymSet(40.0, 12), GymSet(45.0, 9), null), was)
+    }
+
     @Test fun finishedWorkoutHasAResult() {
         fun done(e: Exercise, weight: Double, date: String, place: Int) =
             e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))

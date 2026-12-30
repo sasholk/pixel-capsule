@@ -156,7 +156,8 @@ class GymActivity : GymScreen() {
             val plan = Workout.plan(now, e)
             val count = today?.sets?.size ?: 0
             title.setTextColor(if (active && day == Workout.day(now) && index == Workout.index(now)) olive else mainText)
-            info.text = when {
+            val was = (if (count > 0) e.basis(today!!.date, today.place == 1) else Workout.basis(now, e))?.takeIf { it.sets.isNotEmpty() }
+            info.text = (if (was == null) "" else "Було ${if (e.load == Load.LAPS) GymBook.weights(was.sets) + " кіл" else GymText.sets(was)}\n") + when {
                 count > 0 && !active -> "Сьогодні ${GymBook.weights(today!!.sets)}\nДалі ${GymBook.weights(plan)}"
                 count > 0 -> "Сьогодні ${GymBook.weights(today!!.sets)}"
                 e.sessions.isEmpty() -> "Нова вправа"

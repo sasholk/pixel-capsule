@@ -492,8 +492,7 @@ class GymHistoryActivity : GymScreen() {
         val laps = e.load == Load.LAPS
         lateinit var weight: EditText
         var reps: EditText? = null
-        fun load() = weight.text.toString().replace(',', '.').toDoubleOrNull()
-            ?.takeIf { it < 1000 && (it > 0 || e.load != Load.LAPS) }?.let { Math.round(it * 100) / 100.0 }
+        fun load() = GymBook.weight("${weight.text}", e.load)
         fun count() = reps?.let { it.text.toString().toIntOrNull()?.takeIf { n -> n > 0 } } ?: old.reps.takeIf { laps }
         // An untouched field may show a shortened number, and the record must keep the whole one.
         var shown = "" to ""
@@ -501,10 +500,7 @@ class GymHistoryActivity : GymScreen() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), 0)
             row().apply {
-                weight = number(if (laps) "Кола" else "${e.load.label}, кг", GymBook.number(old.weight), 6, View.generateViewId()).apply {
-                    // A comma is the decimal key of the Ukrainian keyboard.
-                    if (!laps) keyListener = android.text.method.DigitsKeyListener.getInstance("0123456789.,")
-                }
+                weight = weight(e.load, old.weight)
                 if (!laps) reps = number("Повторень", "${old.reps}", 3, View.generateViewId())
             }
             row().apply {

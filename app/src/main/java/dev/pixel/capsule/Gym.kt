@@ -182,6 +182,9 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
         private val date = Regex("""\d{4}-\d{2}-\d{2}""")
 
         fun number(value: Double) = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+        /** A weight typed by hand, or null when it makes no sense. */
+        fun weight(text: String, load: Load) = text.replace(',', '.').toDoubleOrNull()
+            ?.let { Math.round(it * 100) / 100.0 }?.takeIf { it < 1000 && (it > 0 || load != Load.LAPS) }
         fun weights(sets: List<GymSet>) = sets.joinToString(" · ") { number(it.weight) }
         fun clock(seconds: Int) = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
         fun show(sets: List<GymSet>) = sets.joinToString(" // ") { "${number(it.weight)}х${it.reps}${it.note}" }

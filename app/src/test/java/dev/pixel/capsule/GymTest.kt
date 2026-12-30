@@ -345,6 +345,21 @@ class GymTest {
         assertEquals(loud to loud, after(loud))
     }
 
+    @Test fun typedWeightIsRecordedAndBecomesAStep() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10\nБ\n20х10"))
+        Workout.start(context, 0)
+        val card = Workout.card(context)!!
+        assertEquals(42.5, GymBook.weight("42,5", Load.KG)!!, 0.0)
+        assertEquals(listOf(null, null, null), listOf(GymBook.weight("", Load.KG), GymBook.weight("1000", Load.KG), GymBook.weight("0", Load.LAPS)))
+        assertFalse("Another exercise", Workout.type(context, 0 to 1, card, 42.5, 9))
+        assertTrue(Workout.type(context, 0 to 0, card, 42.5, 9))
+        Workout.command(context, "ok")
+        val done = Workout.book(context).exercises[0]
+        assertEquals(listOf(GymSet(42.5, 9)), done.sessions.last().sets)
+        assertEquals(42.5, done.step(40.0, true), 0.0)
+        assertFalse("The next set is on already", Workout.type(context, 0 to 0, card, 99.0, 9))
+    }
+
     @Test fun finishedWorkoutHasAResult() {
         fun done(e: Exercise, weight: Double, date: String, place: Int) =
             e.copy(sessions = e.sessions + GymSession(listOf(GymSet(weight, 10)), date, place))

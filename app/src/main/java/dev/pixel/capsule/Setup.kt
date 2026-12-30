@@ -164,6 +164,12 @@ abstract class OliveActivity : Activity() {
         }
     }
 
+    protected fun LinearLayout.weight(load: Load, value: Double) =
+        number(if (load == Load.LAPS) "Кола" else "${load.label}, кг", GymBook.number(value), 6, View.generateViewId()).apply {
+            // A comma is the decimal key of the Ukrainian keyboard.
+            if (load != Load.LAPS) keyListener = android.text.method.DigitsKeyListener.getInstance("0123456789.,")
+        }
+
     protected fun LinearLayout.number(label: String, value: String, digits: Int, viewId: Int): EditText {
         val column = LinearLayout(this@OliveActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(column, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
@@ -382,7 +388,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.23", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.24", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

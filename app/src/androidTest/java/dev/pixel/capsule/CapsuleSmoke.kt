@@ -678,6 +678,28 @@ class CapsuleSmoke : Instrumentation() {
             expect("30-gym", false, "gym")
             tapClock(toggle = false)
             expect("30-gym-open", true, "gym")
+            touchPad("typew")
+            screen("30-gym-type", "підхід 1")
+            fun type(old: String, text: String) = check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText(old).first { it.isEditable }.performAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                })) { "$text was not typed" }
+            type("45", "42,5")
+            press("Застосувати")
+            await("weight typed") { Workout.card(ctx)?.current == GymSet(42.5, 12) }
+            expect("30-gym-typed", true, "gym")
+            touchPad("typer")
+            screen("30-gym-type-again", "підхід 1")
+            check(automation.rootInActiveWindow.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)?.text?.toString() == "12") { "The tapped number has no focus" }
+            shell("input keyevent BACK") // The first one may only hide the keyboard.
+            SystemClock.sleep(500)
+            if (activityPanel()?.open != true) shell("input keyevent BACK")
+            expect("30-gym-type-back", true, "gym")
+            touchPad("typew")
+            screen("30-gym-type-once-more", "підхід 1")
+            type("42.5", "45")
+            press("Застосувати")
+            expect("30-gym-typed-again", true, "gym")
             press(.68f, 195f) // One repetition less.
             press(.5f, 264f)
             await("gym set saved") { sets().size == 1 && sets()[0] == GymSet(45.0, 11) && Clocks.timerLeft(ctx) != null }

@@ -171,7 +171,7 @@ class ActivityPanel(
         motion.rest(NORMAL)
     }
 
-    private fun expand(show: Boolean) {
+    fun expand(show: Boolean) {
         if (show && !open && current?.pad != null) action("open")
         val item = current ?: return
         if (show) depth = height(item)
@@ -417,8 +417,8 @@ class ActivityPanel(
     private fun Canvas.stepper(left: Float, right: Float, value: String, unit: String, command: String) {
         ink.color = 0xff1d2217.toInt()
         drawRoundRect(left,98f,right,228f,24f,24f,ink)
-        label(value,(left+right)/2,138f,38f,right-left-20,Color.WHITE,true)
-        label(unit,(left+right)/2,158f,13f,right-left-16,muted,true)
+        tile(left+8,106f,right-8,146f,value,"type$command",size = 32f)
+        label(unit,(left+right)/2,162f,13f,right-left-16,muted,true)
         val mid = (left+right)/2
         tile(left+8,170f,mid-3,220f,"−","$command-",size = 24f)
         tile(mid+3,170f,right-8,220f,"+","$command+",size = 24f)

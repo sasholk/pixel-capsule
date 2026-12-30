@@ -695,6 +695,62 @@ object GymText {
     }
 }
 
+/** The overlay cannot take a keyboard, so exact numbers are typed here. */
+class SetActivity : OliveActivity() {
+    companion object {
+        /** Opens the card again after the numbers. */
+        var done: (() -> Unit)? = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val card = Workout.card(this) ?: return finish()
+        val at = Workout.day(this) to Workout.index(this)
+        val laps = card.load == Load.LAPS
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        show {
+            line("${card.name}, підхід ${card.cursor + 1}", 20f, mainText)
+            lateinit var weight: EditText
+            var reps: EditText? = null
+            row().apply {
+                weight = weight(card.load, card.current.weight)
+                if (!laps) reps = number("Повторень", "${card.current.reps}", 3, View.generateViewId())
+            }
+            // An untouched field may show a shortened number.
+            val shown = "${weight.text}"
+            fun save() {
+                val kg = if ("${weight.text}" == shown) card.current.weight else GymBook.weight("${weight.text}", card.load)
+                val times = reps?.let { "${it.text}".toIntOrNull()?.takeIf { n -> n > 0 } } ?: card.current.reps.takeIf { laps }
+                if (kg == null) weight.error = "Перевір число"
+                if (times == null) reps?.error = "Від 1 до 999"
+                if (kg == null || times == null) return
+                if (!Workout.type(this@SetActivity, at, card, kg, times))
+                    Toast.makeText(this@SetActivity, "Підхід уже змінився. Спробуй ще раз.", Toast.LENGTH_LONG).show()
+                finish()
+            }
+            row().apply {
+                button("Застосувати", true) { save() }
+                button("Скасувати") { finish() }
+            }
+            (reps?.takeIf { intent.getBooleanExtra("reps", false) } ?: weight).requestFocus()
+        }
+    }
+
+    private var left = false
+
+    override fun finish() {
+        super.finish()
+        if (!left) done?.invoke()
+        left = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        left = true // The user went elsewhere, so the card must not pop up there.
+        finish()
+    }
+}
+
 /** Import, backup, renaming and deleting are all plain text editing. */
 class GymTextActivity : OliveActivity() {
     private lateinit var input: EditText

@@ -232,6 +232,17 @@ object Workout {
         LiveItem("gym", it.name, set, short = it.rest?.let(GymBook::clock) ?: if (it.next != null) "Далі" else set, gym = it)
     }
 
+    /** Takes numbers typed for the set shown in [from], the exercise [at] a day and an index. False when the capsule has moved to another set meanwhile. */
+    fun type(context: Context, at: Pair<Int, Int>, from: GymCard, weight: Double, reps: Int): Boolean {
+        val card = card(context) ?: return false
+        if (at != day(context) to index(context) || card.name != from.name || card.cursor != from.cursor || card.done != from.done || card.editing != from.editing) return false
+        draft = card.current.copy(weight = weight, reps = reps)
+        context.prefs.edit().putLong("gymAt", System.currentTimeMillis()).apply()
+        Hush.extend(context)
+        touch(context)
+        return true
+    }
+
     /** The large button changes its meaning in place, so a second quick tap must not trigger the new one. */
     fun tap(context: Context, command: String) {
         if (command in listOf("ok", "skip", "following", "extra")) {

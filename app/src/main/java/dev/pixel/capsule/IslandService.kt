@@ -96,7 +96,8 @@ class IslandService : AccessibilityService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
-            }, RECEIVER_NOT_EXPORTED)
+            // SystemUI sends the unlock from its own uid, so an unexported receiver never gets it.
+            }, RECEIVER_EXPORTED)
             prefs.registerOnSharedPreferenceChangeListener(changes)
             SessionAccess.refresh = ::sync
             SessionAccess.disconnected = { dropMessage(); music.stop() }
@@ -227,6 +228,11 @@ class IslandService : AccessibilityService() {
             if (command == "list") {
                 panel.collapse()
                 startActivity(GymActivity.intent(this))
+            } else if (command.startsWith("type")) {
+                panel.collapse()
+                SetActivity.done = { if (panelAttached && selected == "gym") panel.expand(true) }
+                startActivity(Intent(this, SetActivity::class.java).putExtra("reps", command == "typer")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             } else {
                 // Finishing redraws at once, so its result has to be there before.
                 val result = if (command == "following" && Workout.card(this)?.finish == true) Workout.result(this) else null
@@ -516,6 +522,7 @@ class IslandService : AccessibilityService() {
         if(!bound) return
         bound=false
         SessionAccess.refresh=null
+        SetActivity.done=null
         SessionAccess.disconnected=null
         SessionAccess.posted=null
         SessionAccess.removed=null

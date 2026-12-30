@@ -24,6 +24,9 @@
         <receiver android:name=".Alarm" android:exported="false"/>
         <activity android:name=".QuickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
             android:excludeFromRecents="true" android:taskAffinity=""/>
+        <activity android:name=".SetActivity" android:exported="false" android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"/>
         <activity android:name=".ReplyActivity" android:exported="false" android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
             android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"/>

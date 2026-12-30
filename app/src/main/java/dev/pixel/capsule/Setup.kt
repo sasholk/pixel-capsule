@@ -75,9 +75,9 @@ abstract class OliveActivity : Activity() {
         }
     }
 
-    protected fun confirm(title: String, text: String, action: () -> Unit) {
+    protected fun confirm(title: String, text: String, yes: String = "Видалити", action: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(text)
-            .setPositiveButton("Видалити") { _, _ -> action() }.setNegativeButton("Скасувати", null).show().dress()
+            .setPositiveButton(yes) { _, _ -> action() }.setNegativeButton("Скасувати", null).show().dress()
     }
 
     protected fun AlertDialog.dress() {
@@ -128,7 +128,7 @@ abstract class OliveActivity : Activity() {
             it.isChecked = prefs.getBoolean(key, default)
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
             it.thumbTintList = ColorStateList(states, intArrayOf(olive, muted))
-            it.trackTintList = ColorStateList(states, intArrayOf(0xff65714b.toInt(), inner))
+            it.trackTintList = ColorStateList(states, intArrayOf(olive, muted))
             it.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(key, checked).apply()
                 changed(checked)
@@ -388,7 +388,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.27", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.28", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)
@@ -402,13 +402,13 @@ class MainActivity : OliveActivity() {
                 if (!mediaGranted()) "Для музики й Telegram потрібен доступ"
                 else if (prefs.getBoolean("telegram", false)) "Музика й Telegram увімкнені" else "Музика увімкнена, Telegram ні"
             }) {
-                line("Доступ до сповіщень потрібен для музики й Telegram. Повідомлення з беззвучних каналів і під час «Не турбувати» не показуються. Тексти не зберігаються.")
+                line("Доступ до сповіщень потрібен для YouTube Music і Telegram. Повідомлення з беззвучних каналів і під час «Не турбувати» не показуються. Тексти не зберігаються.")
                 music = button("Доступ до сповіщень") {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
                 toggle("Повідомлення Telegram", "telegram", false) { statuses.forEach { it() } }
                 toggle("Заряджання", "power", true)
-                toggle("Аудіопристрої", "audio", true)
+                toggle("Bluetooth-аудіо", "audio", true)
                 toggle("Android Auto", "car", true)
             }
             section("Таймер і секундомір", {
@@ -425,7 +425,7 @@ class MainActivity : OliveActivity() {
                 if (Grid.configured(this@MainActivity)) "Черга ${prefs.getString("gridQueue", null)}" else "Не налаштовано"
             }) { grid() }
             section("Як користуватися", { "Жести, доступ і демо" }) {
-                line("Торкнися капсули, щоб розгорнути її. Проведи вліво або вправо для зміни активності, угору — для згортання. Утримуй капсулу, щоб відкрити швидкі дії.")
+                line("Коли нічого не відбувається, капсули не видно: торкнися місця біля камери. Дотик розгортає її, рух угору згортає, убік перемикає картки. Утримуй, щоб відкрити швидкі дії.")
                 button("Швидкі дії") { startActivity(Intent(this@MainActivity, QuickActivity::class.java)) }
                 button("Спеціальні можливості") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 button("Відкрити демо") { startActivity(Intent(this@MainActivity, DemoActivity::class.java)) }

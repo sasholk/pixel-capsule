@@ -16,6 +16,7 @@ object Workout {
     private var draft: GymSet? = null
     /** One more set than planned was asked for. */
     private var extra = false
+    private var dropping = false
     private var tappedAt = -TAP_MS
     private var restEnd = -TAP_MS
 
@@ -27,7 +28,9 @@ object Workout {
         book.also { cached = it }
     }
 
-    fun save(context: Context, book: GymBook) {
+    /** False when the file could not be written. */
+    fun save(context: Context, book: GymBook): Boolean {
+        var saved = true
         val target = file(context)
         var out: java.io.FileOutputStream? = null
         try {
@@ -37,12 +40,14 @@ object Workout {
         } catch (_: java.io.IOException) {
             // The old file is intact and the next save writes everything again.
             target.failWrite(out)
+            saved = false
             Toast.makeText(context, "Не вдалося зберегти тренування. Перевір вільне місце.", Toast.LENGTH_LONG).show()
         }
         cached = book
         clearDraft()
         Backup.later(context)
         touch(context)
+        return saved
     }
 
     /** Corrects one recorded set. False when the records have changed meanwhile. */
@@ -119,6 +124,7 @@ object Workout {
         edited = -1
         draft = null
         extra = false
+        dropping = false
     }
 
     /** The order counts exercises really done today, whatever the list says. */
@@ -164,6 +170,11 @@ object Workout {
         touch(context)
     }
 
+    fun running(context: Context, date: String) = date == date(context)
+
+    /** Marks a workout that is already over. */
+    fun setLight(context: Context, date: String, on: Boolean) = adjust(context, book(context).light(date, on))
+
     private fun light(context: Context, exercise: Exercise) = light(context) || today(context, exercise)?.light == true
 
     fun plan(context: Context, exercise: Exercise, light: Boolean = light(context, exercise)): List<GymSet> =
@@ -193,21 +204,26 @@ object Workout {
     }
 
     /** An imported list may have another order, and the next set must not land in a different exercise. */
-    fun replace(context: Context, book: GymBook) {
+    fun replace(context: Context, book: GymBook): Boolean {
         val name = if (active(context)) list(context)[index(context)].name else null
-        save(context, book)
-        if (name == null || list(context).getOrNull(index(context))?.name == name) return
+        val saved = save(context, book)
+        if (name == null || list(context).getOrNull(index(context))?.name == name) return saved
         book.days.forEachIndexed { day, it ->
             val index = it.exercises.indexOfFirst { e -> e.name == name }
-            if (index >= 0) return select(context, index, day)
+            if (index >= 0) {
+                select(context, index, day)
+                return saved
+            }
         }
         finish(context)
+        return saved
     }
 
-    fun setHarder(context: Context, day: Int, index: Int, session: GymSession, harder: Boolean) =
+    fun setHarder(context: Context, day: Int, index: Int, session: GymSession, harder: Boolean) {
         save(context, book(context).change(day, index) { e ->
             e.copy(sessions = e.sessions.map { if (it === session) it.copy(harder = harder) else it })
         })
+    }
 
     /** The next exercise without all its sets, or null when the workout is complete. */
     private fun following(context: Context): Int? {
@@ -236,7 +252,7 @@ object Workout {
             basis(context, exercise)?.sets?.getOrNull(cursor),
             Clocks.timerLeft(context)?.takeIf { resting(context) }?.let { ((it + 999) / 1000).toInt() }, exercise.rest,
             if (!over || session == null) null else if (session.light) plan(context, exercise, false) else exercise.next(session, harder), harder,
-            editing, index > 0, index < list.lastIndex, over && following(context) == null, extra, if (over && session != null) session.light else light(context, exercise))
+            editing, index > 0, index < list.lastIndex, over && following(context) == null, extra, if (over && session != null) session.light else light(context, exercise), dropping)
     }
 
     /** The set to do after the rest, for the places that show it as text. */
@@ -250,12 +266,12 @@ object Workout {
             return e to (draft?.takeIf { at == index && edited < 0 } ?: set)
         }
         val (exercise, set) = left(index) ?: following(context)?.let(::left) ?: return null
-        return "${exercise.name} · ${GymBook.number(set.weight)} ${exercise.load.unit}" +
+        return "${exercise.name} · ${GymBook.number(set.weight)} ${if (exercise.load == Load.LAPS) GymText.laps(set) else exercise.load.unit}" +
             if (exercise.load == Load.LAPS) "" else " × ${set.reps}"
     }
 
     fun item(context: Context): LiveItem? = card(context)?.let {
-        val set = GymBook.number(it.current.weight) + if (it.load == Load.LAPS) " кіл" else "×${it.current.reps}"
+        val set = GymBook.number(it.current.weight) + if (it.load == Load.LAPS) " " + GymText.laps(it.current) else "×${it.current.reps}"
         LiveItem("gym", it.name, set, short = it.rest?.let(GymBook::clock) ?: if (it.next != null) "Далі" else set, gym = it)
     }
 
@@ -264,6 +280,7 @@ object Workout {
         val card = card(context) ?: return false
         if (at != day(context) to index(context) || card.name != from.name || card.cursor != from.cursor || card.done != from.done || card.editing != from.editing) return false
         draft = card.current.copy(weight = weight, reps = reps)
+        dropping = false
         context.prefs.edit().putLong("gymAt", System.currentTimeMillis()).apply()
         Hush.extend(context)
         touch(context)
@@ -272,7 +289,7 @@ object Workout {
 
     /** The large button changes its meaning in place, so a second quick tap must not trigger the new one. */
     fun tap(context: Context, command: String) {
-        if (command in listOf("ok", "skip", "following", "extra")) {
+        if (command in listOf("ok", "back", "drop", "skip", "following", "extra")) {
             val now = SystemClock.elapsedRealtime()
             if (now - tappedAt < TAP_MS || command == "ok" && now - restEnd in 0L..TAP_MS) return
             tappedAt = now
@@ -291,6 +308,8 @@ object Workout {
         val set = card.current
         context.prefs.edit().putLong("gymAt", System.currentTimeMillis()).apply()
         Hush.extend(context)
+        val sure = dropping
+        dropping = false
         fun store(sets: List<GymSet>, light: Boolean = session?.light == true) = save(context, book(context).change(day, index) { e ->
             val kept = e.sessions.filter { it !== session }
             e.copy(sessions = if (sets.isEmpty()) kept else
@@ -311,11 +330,13 @@ object Workout {
                 store(session?.sets.orEmpty() + set, session?.light == true || card.light && !card.extra)
                 startRest(context, exercise.rest)
             }
+            command == "drop" && card.editing && !sure -> dropping = true
             command == "drop" && card.editing -> {
                 val sets = session!!.sets.filterIndexed { i, _ -> i != card.cursor }
                 clearDraft()
                 store(sets)
             }
+            command == "back" -> clearDraft()
             command.startsWith("edit") -> {
                 val target = command.drop(4).toIntOrNull() ?: return
                 clearDraft()

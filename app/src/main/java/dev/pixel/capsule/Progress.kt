@@ -58,8 +58,8 @@ object Progress {
     fun headline(outcomes: List<Outcome>): String {
         val better = outcomes.count { it == Outcome.BETTER }
         return when {
-            outcomes.isNotEmpty() && outcomes.all { it == Outcome.LIGHT } -> "Легкий день. План і прогрес не змінились"
-            outcomes.none { it == Outcome.BETTER || it == Outcome.SAME || it == Outcome.LOWER } -> "Є з чого почати порівняння"
+            outcomes.isNotEmpty() && outcomes.all { it == Outcome.LIGHT } -> "Лайт: план і прогрес не змінились"
+            outcomes.none { it == Outcome.BETTER || it == Outcome.SAME || it == Outcome.LOWER } -> "Поки немає з чим порівняти"
             better > 0 -> "$better ${GymText.count(better, "вправа", "вправи", "вправ")} краще, ніж минулого разу"
             Outcome.LOWER !in outcomes -> "Так само, як минулого разу"
             else -> "Цього разу без приросту"
@@ -81,7 +81,7 @@ object Progress {
                     Outcome.LOWER -> "нижче"
                     Outcome.OTHER_ORDER -> "інший порядок"
                     Outcome.FIRST -> "вперше"
-                    Outcome.LIGHT -> "легко"
+                    Outcome.LIGHT -> "лайт"
                 }, record || outcome == Outcome.BETTER)
             }))
     }
@@ -261,8 +261,9 @@ abstract class GymScreen : OliveActivity() {
     protected fun label(s: GymSession) = if (s.date.isEmpty()) "з нотаток" else date(s.date, "d MMM")
 
     protected fun change(e: Exercise, shown: List<GymSession>): String {
-        val start = Progress.start(shown) ?: return "Порівняння з’явиться після наступного разу"
-        return GymText.change(e, Progress.change(e, shown)!!) + ", ніж " + if (start.date.isEmpty()) "у нотатках" else date(start.date, "d MMMM")
+        val start = Progress.start(shown) ?: return "Поки немає з чим порівняти"
+        val gain = Progress.change(e, shown)!!
+        return GymText.change(e, gain) + (if (gain == 0.0) ", як і " else ", ніж ") + if (start.date.isEmpty()) (if (gain == 0.0) "в нотатках" else "у нотатках") else date(start.date, "d MMMM")
     }
 
     protected fun View.opens(action: () -> Unit) {
@@ -306,17 +307,17 @@ abstract class GymScreen : OliveActivity() {
             isBaselineAligned = false
             tile {
                 val days = Progress.rhythm(book, LocalDate.now())
-                line("${days.count { it == true }} за 4 тижні", 16f, mainText).contentDescription =
+                line("Тренувань за 4 тижні: ${days.count { it == true }}", 16f, mainText).contentDescription =
                     "Тренувань за 4 тижні: ${days.count { it == true }}"
                 addView(RhythmView(context, days), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
             }
             tile {
                 line("Рекорди", 16f, mainText)
                 val records = Progress.records(book).take(4)
-                if (records.isEmpty()) line("З’являться, коли перевершиш щонайменше два попередні рази.", 14f)
+                if (records.isEmpty()) line("З’являться, коли перевершиш усі попередні рази, а їх буде хоча б два.", 14f)
                 for ((e, set) in records) row().apply {
                     line(e.name, 14f, mainText).single().layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                    line(GymBook.number(set.weight) + if (e.load == Load.LAPS) " кіл" else " × ${set.reps}", 14f, olive).single()
+                    line(GymBook.number(set.weight) + if (e.load == Load.LAPS) " " + GymText.laps(set) else " × ${set.reps}", 14f, olive).single()
                         .layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) }
                 }
             }
@@ -345,7 +346,7 @@ abstract class GymScreen : OliveActivity() {
                 }, LinearLayout.LayoutParams(0, dp(10), 1f).apply { if (childCount > 0) marginStart = dp(6) })
             }
             for ((label, which) in listOf("Так само" to Outcome.SAME, "Нижче" to Outcome.LOWER, "Інший порядок, не порівнюємо" to Outcome.OTHER_ORDER,
-                "Вперше" to Outcome.FIRST, "Легко" to Outcome.LIGHT)) names(which).let { if (it.isNotEmpty()) line("$label: ${it.take(3).joinToString(", ")}" + if (it.size > 3) " і ще ${it.size - 3}" else "", 14f, ink) }
+                "Вперше" to Outcome.FIRST, "Лайт" to Outcome.LIGHT)) names(which).let { if (it.isNotEmpty()) line("$label: ${it.take(3).joinToString(", ")}" + if (it.size > 3) " і ще ${it.size - 3}" else "", 14f, ink) }
             opens { startActivity(Intent(this@GymScreen, GymHistoryActivity::class.java)) }
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x336f8053), null, shape(-1, 32))
         }
@@ -357,7 +358,7 @@ abstract class GymScreen : OliveActivity() {
         line(e.name, 16f, mainText).single()
         row().apply {
             val number = GymBook.number(e.best(shown.last()))
-            val unit = if (e.load == Load.HELP) "противага" else e.load.unit
+            val unit = if (e.load == Load.HELP) "противага" else GymText.unit(e, e.best(shown.last()))
             line("", 30f, mainText).single().apply {
                 text = android.text.SpannableString("$number $unit").apply {
                     setSpan(android.text.style.RelativeSizeSpan(.5f), number.length, length, 0)
@@ -368,7 +369,7 @@ abstract class GymScreen : OliveActivity() {
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
         }
         addView(ChartView(context, e, shown, false).apply { if (animate) reveal() }, MATCH_PARENT, WRAP_CONTENT)
-        contentDescription = "${e.name}, ${GymBook.number(e.best(shown.last()))} ${e.load.unit}. ${change(e, shown)}"
+        contentDescription = "${e.name}, ${GymBook.number(e.best(shown.last()))} ${GymText.unit(e, e.best(shown.last()))}. ${change(e, shown)}"
         opens {
             val day = book.days.indexOfFirst { d -> d.exercises.any { it === e } }
             startActivity(Intent(this@GymScreen, GymExerciseActivity::class.java)
@@ -440,9 +441,9 @@ class GymExerciseActivity : GymScreen() {
         line(e.name, 18f, mainText)
         val done = e.sessions.filter { it.sets.isNotEmpty() }
         val shown = Progress.shown(e)
-        if (shown.isEmpty()) { line(if (done.isEmpty()) "Ще немає записів" else "Поки лише легкі дні. Графік з’явиться після звичайного."); return@card }
+        if (shown.isEmpty()) { line(if (done.isEmpty()) "Ще немає записів" else "Поки лише «Лайт». Результат з’явиться після звичайного тренування."); return@card }
         val number = GymBook.number(e.best(shown.last()))
-        line("", 44f, mainText).text = android.text.SpannableString("$number ${e.load.unit}").apply {
+        line("", 44f, mainText).text = android.text.SpannableString("$number ${GymText.unit(e, e.best(shown.last()))}").apply {
             setSpan(android.text.style.RelativeSizeSpan(.38f), number.length, length, 0)
             setSpan(android.text.style.ForegroundColorSpan(muted), number.length, length, 0)
         }
@@ -458,7 +459,7 @@ class GymExerciseActivity : GymScreen() {
             if (shown.any { !Progress.comparable(it, shown.last()) }) line("Порожня крапка: іншим був порядок вправ, тому не порівнюємо.", 14f)
         }
         fun LinearLayout.sessions(list: List<GymSession>) = list.forEach { s ->
-            line((if (s.date.isEmpty()) "З нотаток" else date(s.date, "d MMM yyyy")) + (if (s.place > 0) " · була ${s.place}-ю" else "") + if (s.light) " · легкий день" else "", 14f)
+            line((if (s.date.isEmpty()) "З нотаток" else date(s.date, "d MMM yyyy")) + (if (s.place > 0) " · була ${s.place}-ю" else "") + if (s.light) " · лайт" else "", 14f)
                 .setPadding(0, dp(8), 0, 0)
             line(GymText.sets(s), 15f, mainText)
         }
@@ -554,15 +555,27 @@ class GymHistoryActivity : GymScreen() {
         else body.line("Помилка в записі? Торкнися підходу, щоб виправити його.", 15f)
         for (visit in visits) body.card {
             line(date(visit.date, "d MMMM, EEEE"), 20f, mainText)
-            line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}" + if (visit.done.any { it.second.light }) " · легкий день" else "")
+            line("${visit.days.joinToString(" + ")} · підходів ${visit.done.sumOf { it.second.sets.size }}" + if (visit.done.any { it.second.light }) " · лайт" else "")
             visit.done.forEachIndexed { i, (exercise, session) ->
                 line("${i + 1}. ${exercise.name}", 16f, mainText)
                 session.sets.indices.chunked(4).forEach { line ->
                     row().apply {
                         for (at in line) button(GymText.set(exercise, session.sets[at])) { edit(exercise, session, at) }.contentDescription =
                             "${exercise.name}, підхід ${at + 1}: ${GymText.set(exercise, session.sets[at])}. Виправити"
+                        for (i in 0 until childCount) getChildAt(i).setPadding(dp(4), dp(10), dp(4), dp(10))
                         repeat(4 - line.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(8) }) }
                     }
+                }
+            }
+            if (!Workout.running(this@GymHistoryActivity, visit.date)) {
+                val light = visit.done.all { it.second.light }
+                fun mark() {
+                    Workout.setLight(this@GymHistoryActivity, visit.date, !light)
+                    draw()
+                }
+                button(if (light) "✓ Лайт" else "Позначити «Лайт»", light) {
+                    if (light || visit.done.none { it.second.light }) mark()
+                    else confirm("Позначити «Лайт» увесь день?", "Зараз так позначені лише деякі вправи. Повернути саме їх потім не вийде.", "Позначити") { mark() }
                 }
             }
             button("Видалити тренування") {

@@ -428,7 +428,7 @@ class ActivityPanel(
         hits.clear()
         val mid = w/2
         val laps = card.load == Load.LAPS
-        label(card.name + if (card.light) " · легко" else "",mid,26f,18f,w-124,Color.WHITE,true)
+        label(card.name + if (card.light) " · лайт" else "",mid,26f,18f,w-124,Color.WHITE,true)
         hits.add(RectF(64f,0f,w-64,42f) to "list")
         for ((x, sign, command) in listOf(Triple(36f,"‹","prev"), Triple(w-36,"›","next"))) {
             val works = if (command == "prev") card.before else card.after
@@ -444,14 +444,15 @@ class ActivityPanel(
             drawRoundRect(left,44f,left+cell-6,90f,14f,14f,ink)
             val color = if (now) Color.BLACK else if (i < card.done) olive else muted
             label(GymBook.number(set.weight),left+cell/2-3,64f,16f,cell-12,color,true)
-            label(if (laps) "кіл" else "× ${set.reps}${set.note}",left+cell/2-3,81f,13f,cell-12,color,true)
+            label(if (laps) GymText.laps(set) else "× ${set.reps}${set.note}",left+cell/2-3,81f,13f,cell-12,color,true)
             if (i < card.done) hits.add(RectF(left,42f,left+cell-6,92f) to "edit$i")
+            else if (card.editing) hits.add(RectF(left,42f,left+cell-6,92f) to "back")
         }
         val rest = card.rest
         when {
             card.next != null && !card.editing -> {
                 label("Наступного разу " + card.next.joinToString(" · ") { GymBook.number(it.weight) },mid,122f,16f,w-40,Color.WHITE,true)
-                if (card.light) label("Легкий день не змінює план",mid,168f,16f,w-40,muted,true) else {
+                if (card.light) label("Лайт не змінює план",mid,168f,16f,w-40,muted,true) else {
                     tile(16f,138f,mid-3,188f,"Важче","harder",card.harder)
                     tile(mid+3,138f,w-16,188f,"Так само","same",!card.harder)
                 }
@@ -465,21 +466,23 @@ class ActivityPanel(
                 drawRoundRect(16f,198f,w-16,204f,3f,3f,ink)
                 ink.color = olive
                 drawRoundRect(16f,198f,16+(w-32)*(rest.toFloat()/card.restOf).coerceAtMost(1f),204f,3f,3f,ink)
-                card.was?.let { label("Було ${GymBook.number(it.weight)}" + if (laps) " кіл" else " × ${it.reps}",mid,226f,15f,w-40,muted,true) }
+                card.was?.let { label("Було ${GymBook.number(it.weight)}" + if (laps) " " + GymText.laps(it) else " × ${it.reps}",mid,226f,15f,w-40,muted,true) }
                 tile(16f,238f,96f,290f,"+30 с","more")
                 tile(104f,238f,w-16,290f,"Почати ${GymBook.number(card.current.weight)}" +
-                    if (laps) " кіл" else " × ${card.current.reps}","skip",true,17f)
+                    if (laps) " " + GymText.laps(card.current) else " × ${card.current.reps}","skip",true,17f)
             }
             else -> {
                 val weight = GymBook.number(card.current.weight)
-                val unit = card.load.unit + (card.was?.let { ", було ${GymBook.number(it.weight)}" } ?: "")
+                val unit = (if (laps) GymText.laps(card.current) else card.load.unit) + (card.was?.let { ", було ${GymBook.number(it.weight)}" } ?: "")
                 if (laps) stepper(16f,w-16,weight,unit,"w") else {
                     stepper(16f,mid-5,weight,unit,"w")
                     stepper(mid+5,w-16,"${card.current.reps}",card.was?.let { "повторень, було ${it.reps}" } ?: "повторень","r")
                 }
-                if (card.editing) tile(16f,238f,mid-4,290f,"Видалити","drop")
+                if (card.editing) tile(16f,238f,mid-4,290f,if (card.dropping) "Точно видалити" else "Видалити","drop")
                 else if (card.extra) tile(16f,238f,mid-4,290f,"Не треба","extra")
-                tile(if (card.editing || card.extra) mid+4 else 16f,238f,w-16,290f,if (card.editing) "Зберегти" else "Готово","ok",true,17f)
+                val same = card.editing && card.sets[card.cursor] == card.current
+                tile(if (card.editing || card.extra) mid+4 else 16f,238f,w-16,290f,
+                    if (same) "Назад" else if (card.editing) "Зберегти" else "Готово",if (same) "back" else "ok",true,17f)
             }
         }
     }
@@ -546,7 +549,7 @@ class ActivityPanel(
         if (item.twoButtons) {
             button(16f,mid-4,item.action ?: if (item.running) "Пауза" else "Старт",true)
             button(mid+4,w-16,close,false)
-        } else button(16f,w-16,close,true)
+        } else button(16f,w-16,close,item.clock)
     }
 
     private inline fun Canvas.fade(opacity: Float, w: Float, h: Float, draw: () -> Unit) {

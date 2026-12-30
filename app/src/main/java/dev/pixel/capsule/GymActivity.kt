@@ -26,6 +26,7 @@ import kotlin.math.abs
 /** Views live as long as the list itself, so an update never moves the page or drops typed text. */
 class GymActivity : GymScreen() {
     private lateinit var scroll: ScrollView
+    private lateinit var easy: Button
     private lateinit var head: LinearLayout
     private lateinit var list: LinearLayout
     private lateinit var limit: LinearLayout
@@ -162,8 +163,8 @@ class GymActivity : GymScreen() {
             val count = today?.sets?.size ?: 0
             title.setTextColor(if (active && day == Workout.day(now) && index == Workout.index(now)) olive else mainText)
             val was = (if (count > 0) e.basis(today!!.date, today.place == 1) else Workout.basis(now, e))?.takeIf { it.sets.isNotEmpty() }
-            info.text = (if (was == null) "" else "Було ${if (e.load == Load.LAPS) GymBook.weights(was.sets) + " кіл" else GymText.sets(was)}\n") + when {
-                count > 0 && !active -> "Сьогодні ${GymBook.weights(today!!.sets)}\nДалі ${GymBook.weights(plan)}"
+            info.text = (if (was == null) "" else "Було ${if (e.load == Load.LAPS) GymBook.weights(was.sets) + " " + GymText.laps(was.sets.last()) else GymText.sets(was)}\n") + when {
+                count > 0 && !active -> "Сьогодні ${GymBook.weights(today!!.sets)}\nНаступного разу ${GymBook.weights(plan)}"
                 count > 0 -> "Сьогодні ${GymBook.weights(today!!.sets)}"
                 e.sessions.isEmpty() -> "Нова вправа"
                 else -> "План ${GymBook.weights(plan)}"
@@ -173,7 +174,7 @@ class GymActivity : GymScreen() {
             state.text = when {
                 active && count >= plan.size -> "готово"
                 active && count > 0 -> "$count/${plan.size}"
-                count == 0 && light -> "легко"
+                count == 0 && light -> "лайт"
                 basis == null || count > 0 -> ""
                 else -> if (harder) "важче" else "так само"
             }
@@ -181,14 +182,14 @@ class GymActivity : GymScreen() {
             text.contentDescription = listOf(name, info.text, state.text).filter { it.isNotEmpty() }.joinToString(". ")
             if (menu !== this) return
             box.removeAllViews()
-            box.settings(e, if (active || count == 0) "Сьогодні" else "Наступного разу")
+            box.settings(e, if (active || count == 0) "Сьогодні" else "Наступного разу", active && count >= plan.size)
         }
 
-        private fun LinearLayout.settings(e: Exercise, whenNext: String) {
+        private fun LinearLayout.settings(e: Exercise, whenNext: String, done: Boolean) {
             val now = this@GymActivity
             val common = Workout.book(now).min
             val basis = Workout.basis(now, e)
-            if (basis != null && basis.sets.isNotEmpty() && !basis.light && !Workout.light(now)) {
+            if (!done && basis != null && basis.sets.isNotEmpty() && !basis.light && !Workout.light(now)) {
                 line("$whenNext важче чи так само?", 15f, mainText)
                 choice(listOf("Важче" to true, "Так само" to false), e.harder(e.whole(basis), common)) {
                     Workout.setHarder(now, day, index, basis, it)
@@ -386,7 +387,15 @@ class GymActivity : GymScreen() {
         super.onCreate(savedInstanceState)
         if (intent.getBooleanExtra("next", false)) viewed = Workout.next(this)
         scroll = pane {
-            line("Сьогодні", 32f, mainText)
+            row().apply {
+                line("Сьогодні", 32f, mainText).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                easy = button("Лайт") { Workout.setLight(this@GymActivity, !Workout.light(this@GymActivity)) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { gravity = Gravity.CENTER_VERTICAL }
+                    setPadding(dp(14), dp(10), dp(18), dp(10))
+                    compoundDrawablePadding = dp(8)
+                }
+            }
             head = column {}
             list = column {}
             adding = button("+ Додати вправу") {
@@ -397,7 +406,7 @@ class GymActivity : GymScreen() {
                 getSystemService(InputMethodManager::class.java)?.showSoftInput(name, 0)
             }
             adder = card {
-                name = field("Нова вправа, наприклад: Планка 20х12 // 25х12",
+                name = field("Назва вправи. Можна з минулим разом: Жим 40х12 // 45х12",
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
                 button("Додати") {
                     val book = Workout.book(this@GymActivity)
@@ -536,9 +545,10 @@ class GymActivity : GymScreen() {
             banner.setOnClickListener { Workout.start(this, day) }
         }
         if (left != null) {
-            banner.setOnClickListener { Workout.tap(this, "skip") }
             val next = Workout.upcoming(this)
             val over = left == 0L
+            // Still clickable, or a tap would go through to the exercise below.
+            banner.setOnClickListener { if (over) Workout.tap(this, "skip") }
             banner.text = (if (over) "Час починати" else "Відпочинок ${GymBook.clock(((left + 999) / 1000).toInt())}") +
                 if (next == null) "" else "\n$next"
             banner.setTextColor(if (over) ink else mainText)
@@ -585,12 +595,21 @@ class GymActivity : GymScreen() {
         val active = Workout.active(this)
         val exercises = book.days.getOrNull(day)?.exercises.orEmpty()
         head.removeAllViews()
+        val light = Workout.light(this)
+        easy.visibility = if (exercises.isEmpty()) View.GONE else View.VISIBLE
+        easy.isSelected = light
+        easy.setTextColor(if (light) ink else olive)
+        easy.background = RippleDrawable(ColorStateList.valueOf(0x446f8053), shape(if (light) olive else inner, 28), null)
+        easy.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.leaf)!!.mutate().apply { setTint(if (light) ink else olive) }, null, null, null)
         if (book.days.isEmpty()) {
             head.line(GymText.EMPTY)
             head.button("Вставити нотатки") { startActivity(Intent(this, GymTextActivity::class.java)) }
             head.card { steps() }
         } else {
-            val days = head.choice(book.days.mapIndexed { i, it -> it.name to i }, day) { show(it) }
+            val days = head.choice(book.days.mapIndexed { i, it ->
+                (if (active && i == Workout.day(this)) "● " else "") + it.name to i
+            }, day) { show(it) }
+            if (active) days.getChildAt(Workout.day(this)).contentDescription = "${book.days[Workout.day(this)].name}, триває тренування"
             book.days.forEachIndexed { i, it ->
                 days.getChildAt(i).setOnLongClickListener { _ ->
                     swiping = false
@@ -604,12 +623,8 @@ class GymActivity : GymScreen() {
                 Workout.finish(this)
                 if (recorded) open(1)
             }
-            if (exercises.isNotEmpty()) {
-                val light = Workout.light(this)
-                head.button(if (light) "Легкий день увімкнено" else "Легкий день", light) { Workout.setLight(this, !light) }
-                if (light) head.line(GymText.LIGHT, 14f)
-            }
-            if (active && !prefs.getBoolean("enabled", false)) head.line("Капсулу вимкнено. Увімкни її на екрані «Моя капсула».")
+            if (light) head.line(GymText.LIGHT, 14f)
+            if (active && !prefs.getBoolean("enabled", false)) head.line("Капсулу вимкнено, тож підходи записати ніде. Увімкни її на екрані «Моя капсула».")
         }
         if (rows.map { it.name } != exercises.map { it.name } || rows.isEmpty()) {
             menu = null
@@ -653,28 +668,28 @@ object GymText {
     const val MIN = "Скільки повторень треба, щоб стало важче"
     const val HARDER = "«Так само» повторить минулий раз, «Важче» додасть навантаження. Діє лише на один раз."
     const val REST = "Відлік почнеться сам після «Готово». У капсулі можна додати 30 с або почати раніше."
-    const val LIGHT = "Минулий раз без найважчого підходу. Наступний план і прогрес цей день не врахують. Вимкнеться сам."
+    const val LIGHT = "Де є минулі записи, план легший. На наступні плани, графіки й рекорди він не вплине. Вимкнеться сам."
     const val LOAD = "Що означає число в підході"
     const val EMPTY = "Додай першу вправу нижче або встав свої нотатки."
     const val COPY = "Записи є лише в цьому застосунку. Вибери файл, і він оновлюватиметься після кожного тренування. Щоб вберегти записи від втрати телефона, вибери хмару."
     const val COPY_FAILED = "Копія не оновилась. Записи в застосунку цілі. Вибери місце для копії ще раз."
     const val COPY_REFUSED = "У цьому файлі є записи, яких немає в застосунку. Спершу віднови їх або вибери іншу назву."
-    const val NO_VISITS = "Тут будуть тренування з датою. Перше з’явиться, коли завершиш тренування, записане в капсулі. Старі нотатки не мають дат, вони є в «Усі вправи»."
+    const val NO_VISITS = "Тут будуть твої тренування. Старі нотатки без дат є на екрані «Прогрес», кнопка «Усі вправи»."
     val STEPS = listOf(
         "Вибери день кнопкою або свайпом убік і натисни «Почати тренування». План на сьогодні вже складено з минулих записів.",
-        "Торкнися капсули біля камери. Кнопками − і + постав, скільки робиш (утримуй, щоб швидше), а після підходу натисни «Готово».",
-        "Відпочинок почнеться сам. Щоб виправити зроблений підхід, торкнися його в капсулі, зміни й натисни «Зберегти».",
+        "Торкнися капсули біля камери. Постав, скільки робиш: кнопками − і + або торкнись числа й введи його. Після підходу натисни «Готово».",
+        "Відпочинок почнеться сам. Щоб виправити зроблений підхід, торкнися його в капсулі, зміни й натисни «Зберегти». «Назад» нічого не змінить.",
         "Після останнього підходу вибери «Важче» або «Так само» на наступний раз і натисни «Наступна вправа».",
         "Є сили на більше? «Ще підхід» додасть підхід понад план. Наступного разу план буде на один довший, якщо кількість підходів у «⋯» не задано.",
-        "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55.",
-        "Погано почуваєшся? «Легкий день» дасть менше підходів і ваги. Після нього план іде від останнього звичайного тренування.",
+        "«Важче» зсуває ваги: кожен підхід бере вагу наступного, останній росте. Було 40 · 45 · 50, стане 45 · 50 · 55. Якщо всі ваги однакові, ростуть усі.",
+        "Погано почуваєшся? «Лайт» біля заголовка дасть менше підходів і ваги. Після нього план іде від останнього звичайного тренування. Минуле тренування можна позначити «Лайт» у календарі вкладки «Прогрес».",
         "Щоб перейменувати день, утримуй його назву. Вправу можна перейменувати в «⋯», там само вибрати кількість підходів.",
         "Щоб змінити порядок, утримуй картку вправи й перетягни. Перша вправа порівнюється з днями, коли теж була першою.",
-        "Після «Завершити» побачиш підсумок. Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування, там можна виправити підхід."
+        "Після «Завершити» побачиш підсумок. Щоб завершити раніше, торкнися назви вправи в капсулі й натисни «Завершити тренування». Порівняння з минулим разом, графіки й рекорди є у вкладці «Прогрес». Календар угорі відкриває всі тренування, там можна виправити підхід."
     )
 
     fun count(n: Int) = if (n == 0) "План повторює кількість підходів з останніх тренувань."
-        else "У плані завжди $n. Якщо минулого разу було більше, лишаються найважчі."
+        else "У плані $n, з «Лайт» на один менше. Якщо минулого разу було більше, лишаються найважчі."
 
     fun min(reps: Int, common: Boolean) = (if (common) "Загальне правило" else "Лише для цієї вправи") +
         ": від $reps повторень в останньому підході наступного разу буде важче."
@@ -698,12 +713,16 @@ object GymText {
         else -> (if (gain > 0) "Важче на " else "Легше на ") + size(gain) + " " + if (e.load == Load.LAPS) count(abs(gain).toInt(), "коло", "кола", "кіл") else "кг"
     }
 
+    fun laps(set: GymSet) = count(set.weight.toInt(), "коло", "кола", "кіл")
+
+    fun unit(e: Exercise, value: Double) = if (e.load == Load.LAPS) laps(GymSet(value, 1)) else e.load.unit
+
     fun sets(session: GymSession) = GymBook.show(session.sets).replace(" // ", " · ")
 
-    fun set(e: Exercise, set: GymSet) = GymBook.number(set.weight) + (if (e.load == Load.LAPS) " кіл" else " × ${set.reps}") + set.note
+    fun set(e: Exercise, set: GymSet) = GymBook.number(set.weight) + (if (e.load == Load.LAPS) " " + laps(set) else " × ${set.reps}") + set.note
 
     fun load(load: Load) = when (load) {
-        Load.KG -> "Скільки кг піднімаєш. 50 × 12 це 50 кг і 12 повторень."
+        Load.KG -> "Скільки кг піднімаєш. 50 × 12 означає 50 кг і 12 повторень."
         Load.HELP -> "Скільки кг тобі допомагає тренажер. Менше число важче: було 40, стане 35."
         Load.LAPS -> "Скільки кіл робиш, без повторень. Було 6 кіл, наступного разу 7."
     }
@@ -803,7 +822,7 @@ class GymTextActivity : OliveActivity() {
         loaded = savedInstanceState?.getString("loaded") ?: Workout.book(this).write()
         page {
             line("Усі записи", 32f, mainText)
-            line("Назва вправи, під нею рядок на кожне тренування: 45х12 // 50х12. Новий день починається з #. Найсвіжіше тренування внизу.")
+            line("Назва вправи, під нею рядок на кожне тренування: 45х12 // 50х12. Назва дня пишеться після #, наприклад # Ноги. Позначки після | не змінюй. Найсвіжіше тренування внизу.")
             button("Зберегти", true) { save() }
             row().apply {
                 button("Відкрити файл") { open() }
@@ -831,7 +850,7 @@ class GymTextActivity : OliveActivity() {
         val current = Workout.book(this).write()
         val doubt = GymBook.doubt(text)
         val problem = when {
-            current != loaded -> "Поки ти редагував, у капсулі додалися записи. Цей текст їх зітре."
+            current != loaded -> "Записи змінилися, поки цей текст був відкритий. Збереження зітре ці зміни."
             lost > 0 -> "Зміняться або зникнуть теперішні записи: $lost."
             doubt != null -> "Не все зрозуміло в рядку «${doubt.trim()}»."
             else -> null
@@ -841,8 +860,7 @@ class GymTextActivity : OliveActivity() {
             say("$problem Торкнися «Зберегти» ще раз, щоб підтвердити.")
             return
         }
-        Workout.replace(this, fresh)
-        say("Збережено: вправ ${fresh.exercises.size}, записів ${fresh.exercises.sumOf { it.sessions.size }}")
+        if (Workout.replace(this, fresh)) say("Збережено: вправ ${fresh.exercises.size}, записів ${fresh.exercises.sumOf { it.sessions.size }}")
         finish()
     }
 

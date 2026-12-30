@@ -449,6 +449,43 @@ class GymTest {
         assertTrue("A finished light exercise stays light", marked())
     }
 
+    @Test fun pastWorkoutCanBeMarkedLight() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10 | місце 1 | 2026-01-01\n30х5 | місце 1 | 2026-01-03\nБ\n20х10 | місце 2 | 2026-01-03"))
+        val before = Workout.book(context)
+        Workout.setLight(context, "2026-01-03", true)
+        assertEquals(listOf(listOf(false, true), listOf(true)), Workout.book(context).exercises.map { e -> e.sessions.map { it.light } })
+        assertEquals("The plan grows from the normal day", listOf(45.0, 50.0), weights(Workout.plan(context, Workout.book(context).exercises[0])))
+        Workout.setLight(context, "2026-01-03", false)
+        assertEquals(before, Workout.book(context))
+    }
+
+    @Test fun correctionIsLeftWithoutSaving() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10"))
+        Workout.start(context, 0)
+        Workout.command(context, "ok")
+        val waiting = Workout.card(context)!!
+        for (change in listOf(listOf("edit0"), listOf("edit0", "w+"))) {
+            change.forEach { Workout.command(context, it) }
+            assertTrue(Workout.card(context)!!.editing)
+            Workout.command(context, "back")
+            assertEquals("The same rest and the same next set", waiting.copy(rest = null), Workout.card(context)!!.copy(rest = null))
+            assertNotNull(Workout.card(context)!!.rest)
+        }
+    }
+
+    @Test fun deletingASetAsksFirst() {
+        Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10"))
+        Workout.start(context, 0)
+        fun send(vararg commands: String) = commands.forEach { Workout.command(context, it) }
+        fun count() = Workout.book(context).exercises[0].sessions.last().sets.size
+        send("ok", "ok", "edit0", "drop", "w+", "drop")
+        assertEquals("Another button takes the question back", 2, count())
+        send("back", "edit1", "drop")
+        assertEquals(2, count())
+        send("drop")
+        assertEquals(1, count())
+    }
+
     @Test fun expiredWorkoutEndsItsLightDay() {
         Workout.save(context, GymBook.read("# День\nА\n40х10 // 45х10"))
         Workout.setLight(context, true)

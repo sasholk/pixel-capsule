@@ -40,15 +40,16 @@ class QuickActivity : OliveActivity() {
         super.onCreate(savedInstanceState)
         show {
             line("Швидкі дії", 22f, mainText)
-            if (Clocks.items(this@QuickActivity).none { it.kind == "timer" }) row().apply {
-                for ((label, seconds) in listOf("1:30" to 90, "3 хв" to 180, "5 хв" to 300)) button(label) {
+            if (Clocks.items(this@QuickActivity).none { it.kind == "timer" }) {
+                line("Таймер", 18f, mainText)
+                row().apply { for ((label, seconds) in listOf("1:30" to 90, "3 хв" to 180, "5 хв" to 300)) button(label) {
                     Clocks.startTimer(this@QuickActivity, seconds)
                     finish()
-                }
+                } }
             }
             Shelly.plugs(prefs.getString("plugs", null)).forEach { plug(it) }
             if (Grid.configured(this@QuickActivity)) {
-                line("Світло", 18f, mainText)
+                line("Відключення", 18f, mainText)
                 val status = line(Grid.today(this@QuickActivity))
                 Grid.refresh(this@QuickActivity) { status.text = Grid.today(this@QuickActivity) }
             }

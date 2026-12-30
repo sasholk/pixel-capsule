@@ -143,6 +143,10 @@ data class GymBook(val days: List<GymDay> = emptyList(), val min: Int = 8) {
         day.copy(exercises = day.exercises.map { e -> e.copy(sessions = e.sessions.filter { it.date != date }) })
     })
 
+    fun light(date: String, on: Boolean) = copy(days = days.map { day ->
+        day.copy(exercises = day.exercises.map { e -> e.copy(sessions = e.sessions.map { if (it.date == date) it.copy(light = on) else it }) })
+    })
+
     fun move(day: Int, from: Int, to: Int): GymBook {
         val list = days.getOrNull(day)?.exercises ?: return this
         if (from !in list.indices || to !in list.indices) return this
@@ -294,5 +298,7 @@ data class GymCard(
     val name: String, val sets: List<GymSet>, val done: Int, val cursor: Int, val load: Load,
     val current: GymSet, val was: GymSet?, val rest: Int?, val restOf: Int, val next: List<GymSet>?, val harder: Boolean,
     val editing: Boolean, val before: Boolean, val after: Boolean, val finish: Boolean,
-    val extra: Boolean = false, val light: Boolean = false
+    val extra: Boolean = false, val light: Boolean = false,
+    /** The first tap on delete only asks. */
+    val dropping: Boolean = false
 )

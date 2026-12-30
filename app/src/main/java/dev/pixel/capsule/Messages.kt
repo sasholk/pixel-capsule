@@ -87,6 +87,8 @@ class ReplyActivity : OliveActivity() {
         pending = null
         val action = message?.reply ?: return finish()
         active = true
+        // A tap beside the window must not lose the typed text.
+        setFinishOnTouchOutside(false)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         show {
             line(message.item.title, 20f, mainText)

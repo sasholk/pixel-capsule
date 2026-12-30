@@ -708,6 +708,17 @@ class CapsuleSmoke : Instrumentation() {
             await("gym rest skipped") { Clocks.timerLeft(ctx) == null }
             press(.5f, 264f)
             await("gym second set") { sets().size == 2 }
+            press(.15f, 67f)
+            await("gym correction") { Workout.card(ctx)?.editing == true }
+            press(.25f, 264f)
+            expect("30-gym-delete-asks", true, "gym")
+            check(sets().size == 2 && Workout.card(ctx)?.dropping == true) { "One tap has deleted a set" }
+            press(.85f, 67f)
+            await("gym correction left") { Workout.card(ctx)?.editing == false }
+            press(.15f, 67f)
+            expect("30-gym-correct", true, "gym")
+            press(.75f, 264f)
+            await("gym back to the rest") { Workout.card(ctx)?.editing == false && sets().size == 2 }
             press(.6f, 264f)
             await("gym second rest skipped") { Clocks.timerLeft(ctx) == null }
             press(.5f, 264f)
@@ -738,12 +749,12 @@ class CapsuleSmoke : Instrumentation() {
             check(automation.rootInActiveWindow.packageName != ctx.packageName) { "Did not return to the previous application" }
             open(GymActivity::class.java)
             screen("31-gym-again", "Станок Б · ".take(8))
-            press("Легкий день")
-            screen("31-gym-light", "Легкий день увімкнено")
+            press("Лайт")
+            screen("31-gym-light", GymText.LIGHT)
             check(Workout.light(ctx)) { "The light day is off" }
-            press("Легкий день увімкнено")
+            press("Лайт")
             await("light day off") { !Workout.light(ctx) }
-            screen("31-gym-normal", "Легкий день")
+            screen("31-gym-normal", "Лайт")
             fun menu() = check(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Налаштувати: Станок Б").first()
                 .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "No exercise menu" }
             menu()
@@ -759,7 +770,7 @@ class CapsuleSmoke : Instrumentation() {
                 })) { "The name was not typed" }
             press("Зберегти")
             await("day renamed") { Workout.book(ctx).days[1].name == "Верх" }
-            press("День")
+            press("● День")
             screen("31-gym-renamed", "Станок Б")
             val from = spot("Станок Б")
             val to = spot("Станок А")
@@ -803,6 +814,10 @@ class CapsuleSmoke : Instrumentation() {
             press("Зберегти")
             await("set fixed") { Workout.book(ctx).exercises.first { it.name == "Станок А" }.sessions.last().sets[0] == GymSet(45.0, 9) }
             screen("31-gym-fixed", "45 × 9")
+            press("Позначити «Лайт»")
+            screen("31-gym-past-light", "✓ Лайт")
+            check(Workout.book(ctx).visits()[0].done.all { it.second.light }) { "The past workout is not light" }
+            press("✓ Лайт")
             press("Видалити тренування")
             screen("31-gym-delete", "Скасувати")
             press("Видалити")

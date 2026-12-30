@@ -129,8 +129,10 @@ object Grid {
         val all = outages(context, now) ?: return "Немає даних"
         val rest = all.filter { it.end > now }
         if (rest.isEmpty()) return "Відключень попереду немає"
+        val zone = java.time.ZoneId.systemDefault()
+        fun day(at: Long) = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
         return rest.joinToString("\n") {
-            "${clock(it.start)}–${clock(it.end)}" + if (it.sure) "" else " · можливе"
+            (if (day(it.start) > day(now)) "завтра " else "") + "${clock(it.start)}–${clock(it.end)}" + if (it.sure) "" else " · можливе"
         }
     }
 

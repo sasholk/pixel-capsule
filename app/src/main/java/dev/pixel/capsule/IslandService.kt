@@ -2,16 +2,19 @@ package dev.pixel.capsule
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.app.SearchManager
 import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.media.session.MediaController
 import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.Gravity
 import android.view.View
@@ -73,7 +76,7 @@ class IslandService : AccessibilityService() {
             "power", "audio", "car" -> { events.remove(key); render() }
             "telegram" -> dropMessage()
             "gridCache" -> render()
-            "signal", "signalQuiet", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest",
+            "signal", "signalQuiet", "plugs", "gymDate", "gymDay", "gymIndex", "gymAt", "gymRest", "hush", "hushEnd",
             "copyUri", "copyAt", "copyHash", "copyFailed" -> {}
             else -> sync()
         }
@@ -104,6 +107,7 @@ class IslandService : AccessibilityService() {
             bound = true
             torch.start()
             Backup.now(this)
+            Hush.check(this)
         }
         sync()
     }
@@ -216,7 +220,7 @@ class IslandService : AccessibilityService() {
                 "torch" -> torch.toggle()
                 "plug" -> plug?.press()
                 "workout" -> leave(GymActivity.intent(this).putExtra("next", true))
-                "music" -> packageManager.getLaunchIntentForPackage(LivePolicy.YTM)?.let(::leave)
+                "music" -> playMusic()
                 else -> leave(Intent(this, QuickActivity::class.java))
             }
         } else if (selected == "gym") {
@@ -255,6 +259,17 @@ class IslandService : AccessibilityService() {
             events.remove(selected)
             render()
         } else Clocks.action(this, selected, command)
+    }
+
+    /** An empty search is the documented way to ask a player for any music. */
+    private fun playMusic() {
+        // Without access to sessions only the sound itself tells that something plays.
+        val playing = controller?.playbackState.playing ||
+            !mediaGranted() && getSystemService(AudioManager::class.java)?.isMusicActive == true
+        val any = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(LivePolicy.YTM)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(SearchManager.QUERY, "")
+            .takeIf { !playing && it.resolveActivity(packageManager) != null }
+        (any ?: packageManager.getLaunchIntentForPackage(LivePolicy.YTM))?.let(::leave)
     }
 
     private fun openPad() {

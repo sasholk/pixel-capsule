@@ -1,7 +1,9 @@
 package dev.pixel.capsule
 
+import android.app.AlarmManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.media.AudioManager
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Before
@@ -9,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -308,6 +311,38 @@ class GymTest {
         Workout.select(context, 2)
         Workout.command(context, "ok")
         assertEquals(listOf(2, 3), listOf(today(1).place, today(2).place))
+    }
+
+    @Test fun workoutHushesOnlyALoudRinger() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val loud = AudioManager.RINGER_MODE_NORMAL
+        val vibrate = AudioManager.RINGER_MODE_VIBRATE
+        val silent = AudioManager.RINGER_MODE_SILENT
+        Workout.save(context, GymBook.read("# День\nА\n40х10"))
+        fun after(before: Int, during: Int? = null, end: () -> Unit = { Workout.finish(context) }): Pair<Int, Int> {
+            audio.ringerMode = before
+            Workout.start(context, 0)
+            val hushed = audio.ringerMode
+            during?.let { audio.ringerMode = it }
+            end()
+            return hushed to audio.ringerMode
+        }
+        assertEquals(vibrate to loud, after(loud))
+        assertEquals("It was quiet before", vibrate to vibrate, after(vibrate))
+        assertEquals(silent to silent, after(silent))
+        assertEquals("Chosen by hand", vibrate to silent, after(loud, silent))
+        assertEquals("Loud and then quiet again by hand", vibrate to vibrate, after(loud, loud) {
+            Workout.command(context, "w+")
+            audio.ringerMode = vibrate
+            Workout.finish(context)
+        })
+        assertEquals("A forgotten workout", vibrate to loud, after(loud) {
+            val alarms = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms
+            val pending = shadowOf(alarms.single { shadowOf(it.operation).savedIntent.action == Hush.ACTION }.operation)
+            Alarm().onReceive(context, pending.savedIntent)
+        })
+        context.prefs.edit().putBoolean("hush", false).commit()
+        assertEquals(loud to loud, after(loud))
     }
 
     @Test fun finishedWorkoutHasAResult() {

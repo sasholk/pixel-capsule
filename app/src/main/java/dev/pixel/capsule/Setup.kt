@@ -150,6 +150,7 @@ abstract class OliveActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Hush.check(this)
         signal?.isChecked = prefs.getBoolean("signal", false) && notifies()
         quiet?.isChecked = prefs.getBoolean("signalQuiet", false)
         quiet?.visibility = if (signal?.isChecked == true) View.VISIBLE else View.GONE
@@ -381,7 +382,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.22", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.23", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

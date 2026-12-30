@@ -95,6 +95,7 @@ object Workout {
         clearDraft()
         context.prefs.edit().putInt("gymDay", day).putInt("gymIndex", 0)
             .putString("gymDate", LocalDate.now().toString()).putLong("gymAt", System.currentTimeMillis()).apply()
+        Hush.on(context)
         touch(context)
     }
 
@@ -102,6 +103,7 @@ object Workout {
         clearDraft()
         stopRest(context)
         context.prefs.edit().remove("gymDate").apply()
+        Hush.off(context)
         touch(context)
         Backup.now(context)
     }
@@ -250,6 +252,7 @@ object Workout {
         val session = exercise.on(date)
         val set = card.current
         context.prefs.edit().putLong("gymAt", System.currentTimeMillis()).apply()
+        Hush.extend(context)
         fun store(sets: List<GymSet>) = save(context, book(context).change(day, index) { e ->
             val kept = e.sessions.filter { it !== session }
             e.copy(sessions = if (sets.isEmpty()) kept else

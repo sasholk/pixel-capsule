@@ -9,6 +9,7 @@ import android.os.SystemClock
 /** Optional sound for a finished timer. It also works while the capsule is hidden by the lock screen. */
 class Alarm : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Hush.ACTION) return Hush.off(context, true)
         if (!context.prefs.getBoolean("signal", false) ||
             Clocks.items(context).none { it.kind == "timer" && it.finished }) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return

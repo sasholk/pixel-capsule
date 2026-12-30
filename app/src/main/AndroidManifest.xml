@@ -2,6 +2,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <queries>
         <provider android:authorities="androidx.car.app.connection"/>
         <package android:name="com.google.android.apps.youtube.music"/>
@@ -15,6 +17,9 @@
         <service android:name=".IslandService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/capsule"/>
+        </service>
+        <service android:name=".HushService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Restores the ringer after a workout"/>
         </service>
         <receiver android:name=".Alarm" android:exported="false"/>
         <activity android:name=".QuickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Dialog.NoActionBar"

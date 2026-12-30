@@ -424,6 +424,13 @@ class GymActivity : GymScreen() {
                 signal("Сигнал, коли час починати")
                 line("Працює і на заблокованому екрані та показує наступний підхід. Вибір спільний із таймером.")
             }
+            card {
+                line("Звук телефона", 20f, mainText)
+                toggle("Вібрація на час тренування", "hush", true) { on ->
+                    if (!on) Hush.off(this@GymActivity) else if (Workout.active(this@GymActivity)) Hush.on(this@GymActivity)
+                }
+                line("Дзвінок повертається після завершення тренування або через годину без дій. Якщо телефон уже був без звуку, нічого не змінюється. Музика й сигнал відпочинку звучать далі.")
+            }
             copies = card {}
             button("Усі записи текстом") { startActivity(Intent(this@GymActivity, GymTextActivity::class.java)) }
             button("Як це працює") {

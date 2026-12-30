@@ -782,6 +782,9 @@ class CapsuleSmoke : Instrumentation() {
                 Workout.save(ctx, GymBook.read("# День\nСтанок А\n40х12"))
                 Workout.start(ctx, 0)
             }
+            // The real system must allow it without any permission.
+            val ringer = ctx.getSystemService(android.media.AudioManager::class.java)
+            check(ringer.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE) { "The workout is loud: ${ringer.ringerMode}" }
             shell("input keyevent HOME")
             expect("31-gym-last", false, "gym")
             tapClock(toggle = false)
@@ -793,6 +796,7 @@ class CapsuleSmoke : Instrumentation() {
             runOnMainSync { checkNotNull(activityPanel()).run { action("following"); action("progress") } }
             expect("31-gym-result", true, "result")
             check(!Workout.active(ctx)) { "The workout goes on" }
+            await("ringer restored") { ringer.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL }
             touchPad("progress")
             screen("31-gym-result-progress", "1 вправа краще")
             open(GymTextActivity::class.java)

@@ -38,7 +38,7 @@ class Torch(context: Context, private val changed: () -> Unit) {
 class QuickActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        show {
+        entering = show {
             line("Швидкі дії", 22f, mainText)
             if (Clocks.items(this@QuickActivity).none { it.kind == "timer" }) {
                 line("Таймер", 18f, mainText)

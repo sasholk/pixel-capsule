@@ -18,6 +18,7 @@ import android.transition.TransitionManager
 import android.transition.TransitionSet
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
@@ -35,6 +36,31 @@ abstract class OliveActivity : Activity() {
     protected val ink = 0xff1b2210.toInt()
     private var signal: Switch? = null
     private var quiet: Switch? = null
+    private var fresh = false
+    /** Its blocks come in one after another when the screen opens for the first time. */
+    protected var entering: ViewGroup? = null
+        set(value) { field = value.takeIf { fresh } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        fresh = savedInstanceState == null
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        val root = entering ?: return
+        entering = null
+        fun blocks(group: ViewGroup): List<View> = (0 until group.childCount).map(group::getChildAt).flatMap {
+            if (it is LinearLayout && it.orientation == LinearLayout.VERTICAL && it.background == null) blocks(it) else listOf(it)
+        }
+        blocks(root).filter { it.visibility == View.VISIBLE }.take(6).forEachIndexed { i, view ->
+            view.alpha = 0f
+            view.translationY = dp(12).toFloat()
+            view.animate().alpha(1f).translationY(0f).setStartDelay(i * 25L).setDuration(240L)
+                .setInterpolator(DecelerateInterpolator(2f)).withEndAction { view.animate().startDelay = 0L }.start()
+        }
+    }
+
     protected fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 
     protected fun shape(color: Int, radius: Int) = GradientDrawable().apply {
@@ -225,10 +251,11 @@ abstract class OliveActivity : Activity() {
             insets
         }
         setContentView(this)
+        entering = getChildAt(0) as ViewGroup
     }
 
     /** Content of the dialog screens opened from the capsule. */
-    protected fun show(block: LinearLayout.() -> Unit) {
+    protected fun show(block: LinearLayout.() -> Unit): LinearLayout {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(18))
@@ -237,6 +264,7 @@ abstract class OliveActivity : Activity() {
         window.setBackgroundDrawable(shape(surface, 28))
         setContentView(ScrollView(this).apply { addView(list) })
         window.setLayout(MATCH_PARENT, WRAP_CONTENT)
+        return list
     }
 }
 
@@ -388,7 +416,7 @@ class MainActivity : OliveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = page {
-            line("PIXEL CAPSULE    /    0.29", 13f, olive).letterSpacing = .1f
+            line("PIXEL CAPSULE    /    0.30", 13f, olive).letterSpacing = .1f
             line("Моя капсула", 32f, mainText)
             card {
                 master = toggle("Показувати капсулу", "enabled", false)

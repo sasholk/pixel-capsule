@@ -47,6 +47,7 @@ fun main() {
 private fun checkPanelMotion() {
     check(PanelMotion.detailsAlpha(0f) == 0f && PanelMotion.detailsAlpha(1f) == 1f)
     check(PanelMotion.compactAlpha(0f) == 1f && PanelMotion.controlsAlpha(1f) == 1f)
+    for (row in 0..3) check(PanelMotion.rowAlpha(.45f, row) == 0f && PanelMotion.rowAlpha(1f, row) == 1f)
     val end = PanelMotion.SETTLE_MS / 1000f
     // Slightly below ROOM: the panel also covers a part of the camera row.
     val limit = PanelMotion.ROOM - .005f

@@ -139,6 +139,55 @@ class PlayerRenderTest {
         panel.clear()
     }
 
+    @Test fun workoutStatesFlowInPlace() {
+        val panel = ActivityPanel(RuntimeEnvironment.getApplication(), {}, {}, {})
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun field(name: String) = ActivityPanel::class.java.getDeclaredField(name).apply { isAccessible = true }.get(panel)
+        fun swap() = field("swap") as android.animation.ValueAnimator?
+        val image = Bitmap.createBitmap(776, 708, Bitmap.Config.ARGB_8888)
+        val path = File("build/reports/player").apply { mkdirs() }
+        fun draw(name: String) {
+            image.eraseColor(0)
+            panel.draw(Canvas(image))
+            File(path, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        @Suppress("UNCHECKED_CAST")
+        fun buttons() = (field("hits") as List<Pair<android.graphics.RectF, String>>).map { it.second }
+        val sets = listOf(GymSet(40.0, 12), GymSet(45.0, 10), GymSet(50.0, 8))
+        val work = GymCard("Станок", sets, 0, 0, Load.KG, sets[0], null, null, 90, null, false, false, false, true, false, false)
+        val rest = work.copy(done = 1, cursor = 1, current = sets[1], rest = 90)
+        fun show(card: GymCard) = panel.bind(LiveItem("gym", card.name, "", gym = card), 1)
+        panel.topBar = 96
+        panel.layout(0, 0, 776, 708)
+        show(work)
+        panel.expand(true)
+        (field("motion") as Unfold).animator!!.setCurrentFraction(.25f)
+        draw("gym-opens")
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        show(work.copy(current = GymSet(42.5, 12)))
+        check(swap() == null) { "A new number must not animate" }
+        show(rest)
+        for (ms in listOf(40, 90, 140)) {
+            checkNotNull(swap()) { "The rest has jumped in" }.setCurrentFraction(ms / 240f)
+            draw("gym-rest-$ms")
+            check("skip" in buttons() && "ok" !in buttons()) { "Buttons of the old state still work: ${buttons()}" }
+        }
+        val running = swap()
+        show(rest.copy(rest = 89))
+        check(swap() === running) { "A second of the clock restarted the change" }
+        show(rest.copy(name = "Інша", rest = null))
+        checkNotNull(swap()).setCurrentFraction(.1f)
+        draw("gym-leaves")
+        check(buttons().isEmpty()) { "Buttons of the last exercise still work: ${buttons()}" }
+        checkNotNull(swap()).setCurrentFraction(.4f)
+        draw("gym-next")
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        check(!panel.animating)
+        draw("gym-still")
+        panel.clear()
+        image.recycle()
+    }
+
     @Test fun gestureAndTeardownSmoke() {
         val context = RuntimeEnvironment.getApplication()
         val session = MediaSession(context, "GestureFixture")

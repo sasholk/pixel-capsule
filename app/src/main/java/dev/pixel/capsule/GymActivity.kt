@@ -499,6 +499,7 @@ class GymActivity : GymScreen() {
             }
         })
         open(savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0))
+        entering = tabs[tab].getChildAt(0) as android.view.ViewGroup
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -510,6 +511,7 @@ class GymActivity : GymScreen() {
 
     private fun open(next: Int) {
         val moved = next != tab
+        val side = if (next > tab) 1 else -1
         tab = next
         currentFocus?.let { getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }
         tabs.forEachIndexed { i, it -> it.visibility = if (i == tab) View.VISIBLE else View.GONE }
@@ -529,7 +531,11 @@ class GymActivity : GymScreen() {
         if (!moved) return
         reveal = tab == 1
         if (shown) draw()
-        tabs[tab].apply { alpha = 0f; animate().alpha(1f).setDuration(160).start() }
+        if (shown) tabs[tab].apply {
+            alpha = 0f
+            translationX = side * dp(16).toFloat()
+            animate().alpha(1f).translationX(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
     }
 
     /** The rest is visible wherever the page is scrolled, and its end is felt. */

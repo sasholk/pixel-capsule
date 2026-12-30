@@ -58,6 +58,10 @@ class ActivityPanel(
     private val current get() = face?.item
     private var swap: ValueAnimator? = null
     private var swapMs = SWAP_MS
+    /** The same exercise goes on: only the part under its sets is exchanged. */
+    private var partly = false
+    /** Side the next content comes from: 1 is the right one. */
+    private var turn = 1
     private val hold = Runnable {
         if (!tracking) return@Runnable
         tracking = false
@@ -110,9 +114,15 @@ class ActivityPanel(
             if (before != null) {
                 // The result takes the place of the workout card without closing it.
                 if (item.result == null || before.item.gym == null) motion.expand(false)
+                turn = 1
                 change(before)
             }
         } else {
+            val old = before.item.gym
+            val new = item.gym
+            // Numbers and the clock change in place, and a change of the whole card is not interrupted.
+            if (old != null && new != null && motion.open && motion.y > 0f && old.scene != new.scene && (swap == null || partly))
+                change(Face(before.item, before.hidden), old.name == new.name)
             if (before.item != item) before.body = null
             before.item = item
             before.hidden = hide
@@ -129,13 +139,15 @@ class ActivityPanel(
         swap = null
         running?.cancel()
         previous = null
+        partly = false
         swapMs = SWAP_MS
     }
 
-    private fun change(old: Face) {
+    private fun change(old: Face, part: Boolean = false) {
         stopSwap()
         if (!ValueAnimator.areAnimatorsEnabled()) return
         previous = old
+        partly = part
         swapMs = 0f
         swap = ValueAnimator.ofFloat(0f, SWAP_MS).apply {
             duration = SWAP_MS.toLong()
@@ -200,6 +212,11 @@ class ActivityPanel(
         }
     }
 
+    private fun send(command: String) {
+        turn = if (command == "prev") -1 else 1
+        action(command)
+    }
+
     override fun performClick(): Boolean {
         super.performClick()
         if (current == null) return false
@@ -254,7 +271,7 @@ class ActivityPanel(
                     dx > dy && dx >= 36*dp -> if (!hidden) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         val next = event.x < startX
-                        if (open && item.gym != null) action(if (next) "next" else "prev") else cycle(if (next) 1 else -1)
+                        if (open && item.gym != null) send(if (next) "next" else "prev") else cycle(if (next) 1 else -1)
                     }
                     dy >= dx && dy >= 36*dp && hidden && !open -> if (event.y > startY) action("shade")
                     dy >= dx && dy >= 36*dp -> expand(event.y > startY)
@@ -264,7 +281,7 @@ class ActivityPanel(
                         val command = armed ?: return true
                         if (buttonAt(event.x, event.y, item) == command) {
                             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            action(command)
+                            send(command)
                         }
                     }
                 }
@@ -424,7 +441,10 @@ class ActivityPanel(
         tile(mid+3,170f,right-8,220f,"+","$command+",size = 24f)
     }
 
-    private fun Canvas.gym(card: GymCard, w: Float) {
+    private val GymCard.scene get() = listOf(name, cursor, done, rest != null, next != null, editing, extra)
+
+    /** [from] is the set that was current before, while the highlight is still on its way. */
+    private fun Canvas.gym(card: GymCard, w: Float, from: Int = card.cursor) {
         hits.clear()
         val mid = w/2
         val laps = card.load == Load.LAPS
@@ -436,13 +456,22 @@ class ActivityPanel(
             if (works) hits.add(RectF(x-24,0f,x+24,44f) to command)
         }
         val cell = (w-32+6)/card.sets.size
+        val last = card.sets.lastIndex
+        val sliding = from != card.cursor && from <= last && card.cursor <= last
+        val at = if (sliding) card.cursor + (from-card.cursor)*(1-PanelMotion.arriving(swapMs)) else card.cursor.toFloat()
+        card.sets.forEachIndexed { i, _ ->
+            ink.color = if (i < card.done) 0xff3f4a2a.toInt() else 0xff1d2217.toInt()
+            drawRoundRect(16+i*cell,44f,16+i*cell+cell-6,90f,14f,14f,ink)
+        }
+        if (card.cursor <= last) {
+            ink.color = olive
+            drawRoundRect(16+at*cell,44f,16+at*cell+cell-6,90f,14f,14f,ink)
+        }
         card.sets.forEachIndexed { i, planned ->
             val now = i == card.cursor
             val set = if (now) card.current else planned
             val left = 16+i*cell
-            ink.color = if (now) olive else if (i < card.done) 0xff3f4a2a.toInt() else 0xff1d2217.toInt()
-            drawRoundRect(left,44f,left+cell-6,90f,14f,14f,ink)
-            val color = if (now) Color.BLACK else if (i < card.done) olive else muted
+            val color = if (abs(i-at) < .5f) Color.BLACK else if (i < card.done) olive else muted
             label(GymBook.number(set.weight),left+cell/2-3,64f,16f,cell-12,color,true)
             label(if (laps) GymText.laps(set) else "× ${set.reps}${set.note}",left+cell/2-3,81f,13f,cell-12,color,true)
             if (i < card.done) hits.add(RectF(left,42f,left+cell-6,92f) to "edit$i")
@@ -559,6 +588,9 @@ class ActivityPanel(
         restoreToCount(layer)
     }
 
+    private fun rows(item: LiveItem) = if (item.gym != null) listOf(-24f,42f,SETS,233f,depth)
+        else if (item.pad != null) listOf(-24f,74f,depth) else listOf(-24f,70f,236f,depth)
+
     private fun Canvas.face(face: Face, half: Float, w: Float, h: Float) {
         val item = face.item
         val mid = w/2
@@ -569,7 +601,24 @@ class ActivityPanel(
         val own = item.own
         val compact = if (face.hidden) 0f else PanelMotion.compactAlpha(x)
         val details = PanelMotion.detailsAlpha(y)
-        fade(details,w,h+depth) {
+        val old = previous?.takeIf { partly }?.item?.gym
+        if (own && y < 1f) rows(item).zipWithNext().forEachIndexed { row, (top, bottom) ->
+            fade(PanelMotion.rowAlpha(y,row),w,h+depth) {
+                translate(0f,h-24*(1-y))
+                clipRect(0f,top,w,bottom)
+                details(face,w)
+            }
+        } else if (old != null && item.gym != null) {
+            translate(0f,h)
+            fade(PanelMotion.leaving(swapMs),w,depth) { clipRect(0f,SETS,w,depth); gym(old,w) }
+            // The new card is drawn last, so only its buttons can be touched.
+            fade(PanelMotion.arriving(swapMs),w,depth) { clipRect(0f,SETS,w,depth); gym(item.gym,w) }
+            save()
+            clipRect(0f,0f,w,SETS)
+            gym(item.gym,w,old.cursor)
+            restore()
+            translate(0f,-h)
+        } else fade(details,w,h+depth) {
             translate(0f,h-24*(1-y))
             details(face,w)
         }
@@ -609,12 +658,14 @@ class ActivityPanel(
             ink.alpha = (255*PanelMotion.compactAlpha(motion.x)).roundToInt()
             drawCircle(mid-30,cy,2.5f,ink)
         }
+        if (partly) return@with face(face,half,w,h)
         previous?.let {
             val out = PanelMotion.leaving(swapMs)
-            fade(out,w,h+depth) { translate(-12*(1-out),0f); face(it,half,w,h) }
+            fade(out,w,h+depth) { translate(-12*turn*(1-out),0f); face(it,half,w,h) }
         }
+        hits.clear() // The leaving card is only a picture.
         val arrive = PanelMotion.arriving(swapMs)
-        fade(arrive,w,h+depth) { translate(12*(1-arrive),0f); face(face,half,w,h) }
+        fade(arrive,w,h+depth) { translate(12*turn*(1-arrive),0f); face(face,half,w,h) }
     }
 
     private class Key(val command: String, val icon: LiveItem, val name: String, val lit: Boolean = false)
@@ -632,5 +683,6 @@ class ActivityPanel(
         const val SWAP_MS = 240f
         const val CARD = 175f
         const val GYM = 306f
+        const val SETS = 94f
     }
 }

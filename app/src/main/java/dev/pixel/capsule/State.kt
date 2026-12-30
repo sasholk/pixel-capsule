@@ -127,6 +127,8 @@ object PanelMotion {
     fun compactAlpha(x: Float) = 1f - (x / .25f).coerceIn(0f, 1f)
     fun detailsAlpha(y: Float) = ((y - .45f) / .4f).coerceIn(0f, 1f)
     fun controlsAlpha(y: Float) = ((y - .75f) / .25f).coerceIn(0f, 1f)
+    /** Rows of a card appear one after another and are complete before the panel settles. */
+    fun rowAlpha(y: Float, row: Int) = ((y - .45f - .08f * row) / .3f).coerceIn(0f, 1f)
     // The old content leaves in 90 ms, the new one arrives from 50 ms.
     fun leaving(ms: Float) = 1f - (ms / 90f).coerceIn(0f, 1f)
     fun arriving(ms: Float) = 1f - (1f - ((ms - 50f) / 180f).coerceIn(0f, 1f)).pow(3)
